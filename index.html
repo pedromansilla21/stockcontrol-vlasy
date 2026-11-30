@@ -7632,6 +7632,29 @@ async function enviarReposicion() {
 
   if (lineasReposicion.length === 0) { showToast('⚠ Indicá al menos una cantidad a retirar'); return; }
 
+  // 30/11 (Pedro, probado en BETA): REP colgadas. Si este palet ya tiene una REP PENDIENTE sin nada escaneado,
+  // se elimina sola al pedir la nueva (sin carteles). Si tiene escaneos, no está pendiente o
+  // un operario la tiene EN_ESCANEO en ALERTAS, NO se toca. Si no se puede leer ALERTAS, no se toca nada.
+  var _repViejas = [];
+  try {
+    _repViejas = loadOrdenes().filter(function(o) {
+      if (!o || !o.esReposicion || o.paletOriginalId !== _reposicionOC.id) return false;
+      if (o.estadoManual !== 'pendiente') return false;
+      if ((o.itemsFueraOC || []).length) return false;
+      return !(o.lineas || []).some(function(l) { return (parseInt(l.unidadesControladas, 10) || 0) > 0 || (parseInt(l.cajasEscaneadas, 10) || 0) > 0; });
+    }).map(function(o) { return o.id; });
+    if (_repViejas.length) {
+      var _alR = await sheetsRead('ALERTAS!A1:A10');
+      var _alTxt = (_alR || []).map(function(r) { return (r && r[0]) ? String(r[0]).trim() : ''; });
+      _repViejas = _repViejas.filter(function(id) { return !_alTxt.some(function(v) { return v.indexOf('EN_ESCANEO|' + id) === 0; }); });
+      // Alerta de la REP vieja todavía sin aceptar en otro operario → VACIO (la del mismo operario la pisa la nueva)
+      _alTxt.forEach(function(v, idx) {
+        if (_repViejas.indexOf(v.split('|')[0]) > -1 && (idx + 1) !== filaAlerta)
+          fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ accion: 'setAlerta', valor: 'VACIO', fila: idx + 1 }) });
+      });
+    }
+  } catch (eRV) { _repViejas = []; }
+
   var repId = 'REP_' + _reposicionOC.id + '_' + Date.now();
   var repOC = {
     id: repId,
@@ -7653,6 +7676,19 @@ async function enviarReposicion() {
 
   // Guardar en ordenes y esperar que el GAS confirme antes de mandar la alerta
   var ordenes = loadOrdenes();
+  if (_repViejas.length) {
+    var _elimRV = JSON.parse(localStorage.getItem('oc_eliminadas') || '[]');
+    _repViejas.forEach(function(id) { if (_elimRV.indexOf(id) < 0) _elimRV.push(id); });
+    localStorage.setItem('oc_eliminadas', JSON.stringify(_elimRV));
+    ordenes = ordenes.filter(function(o) { return _repViejas.indexOf(o.id) < 0; });
+    (async function(ids) {
+      for (var q = 0; q < ids.length; q++) {
+        await _marcarOCEliminadaEnNube(ids[q]); // de a una: comparten la 1ra celda libre de la col D
+        fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ accion: 'eliminarOCDeSheet', ocId: ids[q] }) });
+        fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ accion: 'eliminarHistorial', id: ids[q] }) });
+      }
+    })(_repViejas.slice());
+  }
   ordenes.unshift(repOC);
   _ordenesCache = ordenes;
   try { localStorage.setItem(ORDENES_KEY, JSON.stringify(ordenes)); } catch(e) {}
