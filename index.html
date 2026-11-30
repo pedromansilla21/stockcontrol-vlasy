@@ -4783,10 +4783,13 @@ function cancelarUbicacion(ocId) {
   if (edit) edit.style.display = 'none';
 }
 
-function guardarUbicacion(ocId) {
+async function guardarUbicacion(ocId) {
   var inp = document.getElementById('ubi-input-' + ocId);
   if (!inp) return;
   var nuevaUbi = inp.value.trim();
+  // 30/11 fix C93: si la O.C. está finalizada, traerla fresca de la hoja antes de guardar (+1 lectura)
+  var _ocC93 = loadOrdenes().find(function(o){ return o.id === ocId; });
+  if (_ocC93 && _ocC93.estadoManual === 'finalizado' && !(await _ordenesFrescasC93())) return;
   var ordenes = loadOrdenes();
   var ocIdx = ordenes.findIndex(function(o){ return o.id === ocId; });
   if (ocIdx < 0) return;
@@ -4801,11 +4804,16 @@ function guardarUbicacion(ocId) {
   showToast('Ubicación guardada');
 }
 
-function descartarItemFueraOC(ocId, idx) {
+async function descartarItemFueraOC(ocId, idx) {
   if (!confirm('¿Descartar este ítem? Se elimina de la lista fuera de O.C.')) return;
+  // 30/11 fix C93: trabajar sobre la O.C. fresca de la hoja (+1 lectura por clic)
+  var _refC93 = ((loadOrdenes().find(function(o){ return o.id === ocId; }) || {}).itemsFueraOC || [])[idx];
+  if (!(await _ordenesFrescasC93())) return;
   var ordenes = loadOrdenes();
   var ocIdx = ordenes.findIndex(function(o){ return o.id === ocId; });
   if (ocIdx < 0) return;
+  idx = _idxFueraC93(ordenes[ocIdx], idx, _refC93); // 30/11 fix C93
+  if (idx < 0) { renderOrdenes(); showToast('Ese producto ya no está fuera de O.C. (la O.C. se actualizó)'); return; } // 30/11 fix C93
   ordenes[ocIdx].itemsFueraOC.splice(idx, 1);
   ordenes[ocIdx].savedAt = new Date().toISOString();
   saveOrdenes(ordenes);
@@ -4814,8 +4822,9 @@ function descartarItemFueraOC(ocId, idx) {
   showToast('Ítem descartado');
 }
 
-function quitarItemAgregado(ocId, cod) {
+async function quitarItemAgregado(ocId, cod) {
   if (!confirm('¿Quitar este ítem de la O.C. y devolverlo a "fuera de OC"?')) return;
+  if (!(await _ordenesFrescasC93())) return; // 30/11 fix C93: O.C. fresca de la hoja (+1 lectura por clic)
   var ordenes = loadOrdenes();
   var ocIdx = ordenes.findIndex(function(o){ return o.id === ocId; });
   if (ocIdx < 0) return;
@@ -4880,17 +4889,28 @@ function cerrarModalAgregarFueraOC() {
   document.getElementById('modal-agregar-fuera-oc').classList.remove('open');
 }
 
-function confirmarAgregarItemFueraOC() {
+async function confirmarAgregarItemFueraOC() {
   if (!_agregarFueraOcPendiente) return;
+  if (confirmarAgregarItemFueraOC._c93) return; // 30/11 fix C93: doble clic mientras lee la hoja
   var ocId = _agregarFueraOcPendiente.ocId;
   var idx  = _agregarFueraOcPendiente.idx;
+
+  // 30/11 fix C93: traer la O.C. fresca de la hoja antes de agregar (IDI-C93: se agregaron
+  // 110 u. de una copia vieja en vez de las 226 escaneadas). +1 lectura por clic.
+  var _refC93 = ((loadOrdenes().find(function(o){ return o.id === ocId; }) || {}).itemsFueraOC || [])[idx];
+  confirmarAgregarItemFueraOC._c93 = true;
+  showToast('Leyendo la O.C...');
+  var _okC93;
+  try { _okC93 = await _ordenesFrescasC93(); } finally { confirmarAgregarItemFueraOC._c93 = false; }
+  if (!_okC93) return;
 
   var ordenes = loadOrdenes();
   var ocIdx = ordenes.findIndex(function(o){ return o.id === ocId; });
   if (ocIdx < 0) { cerrarModalAgregarFueraOC(); return; }
   var oc = ordenes[ocIdx];
+  idx = _idxFueraC93(oc, idx, _refC93); // 30/11 fix C93
   var x = (oc.itemsFueraOC || [])[idx];
-  if (!x) { cerrarModalAgregarFueraOC(); return; }
+  if (!x) { cerrarModalAgregarFueraOC(); showToast('Ese producto ya no está fuera de O.C. (la O.C. se actualizó)'); return; } // 30/11 fix C93
 
   // Salvaguarda: confirmar el estado actual de la O.C. antes de tocar nada
   var lineasAntes = oc.lineas ? oc.lineas.length : 0;
@@ -4908,7 +4928,7 @@ function confirmarAgregarItemFueraOC() {
   var _lineaExist = (oc.lineas || []).find(function(l){ return String(l.cod).trim() === String(x.cod).trim(); });
   var nLineasAAgregar = _lineaExist ? 0 : 1;
   lineasNuevas = []; // resetear — se reconstruye abajo con datos completos
-  if (!confirm('La O.C. ' + (oc.nro || '') + ' tiene ' + lineasAntes + ' línea' + (lineasAntes !== 1 ? 's' : '') + ' en este momento. ¿Confirmás agregar "' + x.desc + '" (quedaría con ' + (lineasAntes + nLineasAAgregar) + ')?')) {
+  if (!confirm('La O.C. ' + (oc.nro || '') + ' tiene ' + lineasAntes + ' línea' + (lineasAntes !== 1 ? 's' : '') + ' en este momento. ¿Confirmás agregar "' + x.desc + '" — ' + (x.unidadesTotal || 0) + ' u. (quedaría con ' + (lineasAntes + nLineasAAgregar) + ')?')) { // 30/11 fix C93: muestra las u. leídas de la hoja
     return;
   }
 
@@ -6231,6 +6251,31 @@ async function syncOrdenes() {
   }
   renderOrdenes();
   updateBadgeOrdenes();
+}
+
+// 30/11 fix C93: antes de que el supervisor edite y guarde una O.C. (Agregar, Quitar, Editar,
+// Ubicación, Estado), traer las O.C. frescas de la hoja (1 lectura) y trabajar sobre esa versión,
+// no sobre la copia local (que puede ser vieja y, con savedAt = ahora, pisaría la del operario).
+// Devuelve false si no se pudo leer la hoja: en ese caso no se guarda nada.
+async function _ordenesFrescasC93() {
+  var _f0 = _ordenesEnHoja;
+  try { await syncOrdenes(); } catch(e) {}
+  while (_busy_syncOrdenes) { await new Promise(function(r){ setTimeout(r, 300); }); }
+  if (_ordenesEnHoja && _ordenesEnHoja !== _f0) return true;
+  showToast('⚠ No se pudo leer la O.C. de la hoja. Probá de nuevo.');
+  return false;
+}
+// 30/11 fix C93: volver a ubicar un ítem fuera de O.C. en la versión fresca (el índice o el lote pueden haber cambiado)
+function _idxFueraC93(oc, idx, ref) {
+  var arr = (oc && oc.itemsFueraOC) || [];
+  if (!ref) return -1;
+  var mismoCod = function(x){ return x && String(x.cod) === String(ref.cod); };
+  var mismoLote = function(x){ return mismoCod(x) && String(x.lote || '') === String(ref.lote || ''); };
+  if (mismoLote(arr[idx])) return idx;
+  var i = arr.findIndex(mismoLote);
+  if (i >= 0) return i;
+  if (mismoCod(arr[idx])) return idx;
+  return arr.findIndex(mismoCod);
 }
 
 
@@ -8093,6 +8138,11 @@ var clasArchivoHdrs  = [];
 var clasTieneArchivo = false;
 async function _editarConStockFresco(ocId) {
   var oc = loadOrdenes().find(function(o){ return o.id === ocId; });
+  // 30/11 fix C93: O.C. finalizada → editar sobre la versión fresca de la hoja (+1 lectura por clic)
+  if (oc && oc.estadoManual === 'finalizado') {
+    if (!(await _ordenesFrescasC93())) return;
+    oc = loadOrdenes().find(function(o){ return o.id === ocId; });
+  }
   if (oc && oc.esPalet && oc.estadoManual === 'finalizado') {
     delete _paletStockData[ocId];
     await _cargarStockFrescoPalet(ocId);
@@ -8676,7 +8726,10 @@ function guardarClasificacion() {
   showToast(msg);
 }
 
-function cambiarEstadoOC(ocId, nuevoEstado) {
+async function cambiarEstadoOC(ocId, nuevoEstado) {
+  // 30/11 fix C93: si la O.C. está o pasa a finalizada, traerla fresca de la hoja antes de guardar (+1 lectura)
+  var _ocC93 = loadOrdenes().find(function(o){ return o.id === ocId; });
+  if (_ocC93 && (_ocC93.estadoManual === 'finalizado' || nuevoEstado === 'finalizado') && !(await _ordenesFrescasC93())) { renderOrdenes(); return; }
   var ordenes = loadOrdenes();
   var oc = ordenes.find(function(o){ return o.id === ocId; });
   if (!oc) return;
@@ -10848,7 +10901,13 @@ function _checkFinalizadoOC() {
       var ocMatch = ordenes.find(function(o){ return String(o.nro) === String(nro) && (o.proveedor||'') === prov; });
       if (ocMatch && ocMatch.estadoManual !== 'finalizado') {
         ocMatch.estadoManual = 'finalizado';
-        saveOrdenes(ordenes);
+        // 30/11 fix C93: NO volver a grabar en ORDENES (saveOrdenes) la copia local de esta PC:
+        // puede ser vieja y pisar la O.C. que grabó el operario al finalizar (IDI-C93: 226 -> 110).
+        // Solo se cambia el estado en esta PC; la versión real llega con el próximo syncOrdenes.
+        _ordenesCache = ordenes;
+        try { localStorage.setItem(ORDENES_KEY, JSON.stringify(ordenes)); } catch(e) {}
+        // 30/11 fix C93: y que otro guardado de esta PC tampoco la reenvíe por haber cambiado el estado
+        if (_ordenesEnHoja && _ordenesEnHoja[ocMatch.id] !== undefined) _ordenesEnHoja[ocMatch.id] = _jsonOCParaHoja(ocMatch);
         renderOrdenes();
       }
       localStorage.removeItem('oc_en_escaneo');
