@@ -7899,7 +7899,9 @@ function eliminarOC(ocId) {
   // Solo los códigos+lotes de ESTA O.C.: los nombres de palet se reutilizan.
   var ocElim = loadOrdenes().find(function(o){ return o.id === ocId; });
   var vaciar = null;
-  if (ocElim && ocElim.esPalet && !ocElim.esReposicion && ocElim.estadoManual === 'finalizado' && ocElim.palet && ocElim.palet !== '—') {
+  // 30/11 (C3): también si en ESTA PC no figura finalizada (datos viejos): el GAS borra solo las filas de esta O.C. (col T = id)
+  var _soloOC = !!(ocElim && ocElim.estadoManual !== 'finalizado');
+  if (ocElim && ocElim.esPalet && !ocElim.esReposicion && ocElim.palet && ocElim.palet !== '—') {
     var lineasVaciar = [];
     (ocElim.lineas || []).forEach(function(l) {
       if (l.divisiones && l.divisiones.length > 0) {
@@ -7909,7 +7911,7 @@ function eliminarOC(ocId) {
       }
     });
     if (lineasVaciar.length > 0) {
-      vaciar = { accion: 'vaciarPaletOC', ocId: ocId, palet: ocElim.palet, lineas: lineasVaciar, operario: (CURRENT_USER && CURRENT_USER.name) || '' };
+      vaciar = { accion: 'vaciarPaletOC', ocId: ocId, palet: ocElim.palet, lineas: lineasVaciar, operario: (CURRENT_USER && CURRENT_USER.name) || '', soloOC: _soloOC };
     }
   }
   // Guardar ID como eliminado para que el sync no lo restaure en ESTE dispositivo
@@ -7940,8 +7942,7 @@ function eliminarOC(ocId) {
   });
   if (vaciar) {
     fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(vaciar) });
-    showToast('O.C. eliminada — líneas del palet ' + vaciar.palet + ' borradas (ver LOG DESCUENTOS)');
-    return;
+    if (!vaciar.soloOC) { showToast('O.C. eliminada — líneas del palet ' + vaciar.palet + ' borradas (ver LOG DESCUENTOS)'); return; }
   }
   showToast('O.C. eliminada');
 }
