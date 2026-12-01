@@ -4340,7 +4340,8 @@ var incompletas = remito.filter(function(r){ return (r.unidadesControladas || 0)
             });
           }
         });
-        ocOrig.savedAt = new Date().toISOString();
+        // 01/12 arreglo A: NO se cambia ocOrig.savedAt. La madre la iguala el GAS (finalizarReposicion → actualizarMadre_)
+        // con un savedAt más nuevo; esta copia de la tablet solo entra si llega antes (mismo savedAt) y no pisa la del GAS.
       }
     }
   } else {
@@ -4615,6 +4616,40 @@ function processScan() {
   var linea = remito.find(function(r){ return String(r.cod).trim() === artCodNorm && (r.unidadesControladas||0) < (r.cantUnidades||0); });
   if (!linea) linea = remito.find(function(r){ return String(r.cod).trim() === artCodNorm; });
   // debug: loguear si no encuentra
+  // 01/12 bloque C (de BETA): en REP no se acepta código no pedido, ni de más, ni una caja que se pase (P61, P179).
+  // Se corta ANTES de registrar: lo rechazado no queda en el registro ni en ESCANEOS.
+  if (remitoDatos.esReposicion || String(remitoDatos.nro || '').indexOf('REP-') === 0) {
+    if (!linea) {
+      showAlert(al, 'err', '⛔ ' + art.desc + ' — No se pide en esta reposición');
+      flashBar('err');
+      return;
+    }
+    if ((linea.unidadesControladas || 0) >= (linea.cantUnidades || 0)) {
+      showAlert(al, 'err', '⛔ ' + art.desc + ' — Ya completaste lo pedido (' + linea.cantUnidades + ' u.), no se suma de más');
+      flashBar('err');
+      return;
+    }
+    var _uEsteScan = (art.cbSuelto && raw === art.cbSuelto) ? 1 : (linea.cantCaja || 1);
+    var _faltaRep = (linea.cantUnidades || 0) - (linea.unidadesControladas || 0);
+    // 01/12: mismo artículo en 2+ lotes → si no entra en esta línea, probar otra línea del mismo código donde sí entre (el orden no importa)
+    if (_uEsteScan > _faltaRep) {
+      var _alt = remito.find(function(r){
+        if (r === linea || String(r.cod).trim() !== artCodNorm) return false;
+        var _u = (art.cbSuelto && raw === art.cbSuelto) ? 1 : (r.cantCaja || 1);
+        return _u <= ((r.cantUnidades || 0) - (r.unidadesControladas || 0));
+      });
+      if (_alt) {
+        linea = _alt;
+        _uEsteScan = (art.cbSuelto && raw === art.cbSuelto) ? 1 : (linea.cantCaja || 1);
+        _faltaRep = (linea.cantUnidades || 0) - (linea.unidadesControladas || 0);
+      }
+    }
+    if (_uEsteScan > _faltaRep) {
+      showAlert(al, 'err', '⛔ ' + art.desc + ' — Te pasás: faltan ' + _faltaRep + ' u. y esto suma ' + _uEsteScan);
+      flashBar('err');
+      return;
+    }
+  }
 
   var hora = new Date().toLocaleString('es-AR', {day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'});
   registro.push({
@@ -7713,6 +7748,7 @@ async function enviarReposicion() {
     esPalet: true,
     esReposicion: true,
     paletOriginalId: _reposicionOC.id,
+    creadaPor: (CURRENT_USER && CURRENT_USER.name) || '', // 01/12 bloque C: quién pidió la REP (solo dato)
     lineas: lineasReposicion,
     itemsFueraOC: [],
     savedAt: new Date().toISOString(),
@@ -7985,6 +8021,17 @@ function eliminarOC(ocId) {
     method: 'POST', mode: 'no-cors',
     body: JSON.stringify({ accion: 'eliminarHistorial', id: ocId })
   });
+  // 01/12 bloque C (de BETA): si algún operario tiene esta O.C. en ALERTAS (sin aceptar o EN_ESCANEO), dejar su celda en VACIO.
+  // 1 lectura de ALERTAS por clic en Eliminar (+1 escritura solo si hay fila que limpiar).
+  sheetsRead('ALERTAS!A1:A10').then(function(rows) {
+    (rows || []).forEach(function(r, idx) {
+      var v = (r && r[0]) ? String(r[0]).trim() : '';
+      var p = v.split('|');
+      if (p[0] === ocId || (p[0] === 'EN_ESCANEO' && p[1] === ocId)) {
+        fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ accion: 'setAlerta', valor: 'VACIO', fila: idx + 1 }) });
+      }
+    });
+  }).catch(function(){});
   if (vaciar) {
     fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify(vaciar) });
     if (!vaciar.soloOC) { showToast('O.C. eliminada — líneas del palet ' + vaciar.palet + ' borradas (ver LOG DESCUENTOS)'); return; }
