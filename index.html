@@ -2434,6 +2434,9 @@ function updateClock() {
     showToast('🔄 Buscando pedidos...');
     var _esperarYRevisar = function() {
       if (_busy_syncOrdenes) return setTimeout(_esperarYRevisar, 500);
+      /* === MULTITAREA INICIO === */
+      if (window.MULTITAREA_ON && typeof _mtRevisarOperario === 'function') { _mtRevisarOperario(); return; }
+      /* === MULTITAREA FIN === */
       _checkAlertaEscaneo();
     };
         if (_edicionManualPendiente) {
@@ -4378,10 +4381,21 @@ var incompletas = remito.filter(function(r){ return (r.unidadesControladas || 0)
   localStorage.removeItem('oc_en_escaneo');
   var filaParaFinalizar = (CURRENT_USER && CURRENT_USER.filaAlerta) || 1;
      clearTimeout(window._finTimer);
+  var _valorFinalizado = 'FINALIZADO|' + nro + '|' + (ocObj.proveedor||'') + '|' + (todoCompleto ? 'completo' : (_fueraPendFin.length > 0 ? 'fuera de OC' : 'con diferencias')) + '|' + Date.now() + '|' + (ocObj.enviadoPor||'');
   fetch(GAS_URL, {
     method: 'POST', mode: 'no-cors',
-    body: JSON.stringify({ accion: 'setAlerta', valor: 'FINALIZADO|' + nro + '|' + (ocObj.proveedor||'') + '|' + (todoCompleto ? 'completo' : (_fueraPendFin.length > 0 ? 'fuera de OC' : 'con diferencias')) + '|' + Date.now() + '|' + (ocObj.enviadoPor||''), fila: filaParaFinalizar })
+    body: JSON.stringify({ accion: 'setAlerta', valor: _valorFinalizado, fila: filaParaFinalizar })
   });
+  /* === MULTITAREA INICIO === */
+  // Sacar la tarea de la lista + guardar el aviso en col F (si el operario arranca otra, el supervisor no lo pierde)
+  // y abrir sola la siguiente de su lista.
+  if (window.MULTITAREA_ON && typeof _mtEsOperario === 'function' && _mtEsOperario()) {
+    try {
+      if (_mtEnCursoId === id) _mtEnCursoId = '';
+      _mtQuitar(id, _valorFinalizado).then(function() { setTimeout(_mtAbrirSiguiente, 800); });
+    } catch (eMt) {}
+  }
+  /* === MULTITAREA FIN === */
   // Si el admin no tiene el sistema abierto, la celda quedaría en FINALIZADO
   // bloqueando el slot para siempre. Después de 2 minutos, el operario la
   // limpia él mismo como fallback — el admin la habrá visto en ese tiempo
@@ -4436,6 +4450,9 @@ function getBadge(r) {
 }
 
 function updateMetrics() {
+  /* === MULTITAREA INICIO === */
+  if (window.MULTITAREA_ON && typeof _mtUI === 'function') { try { _mtUI(); } catch (eMt) {} }
+  /* === MULTITAREA FIN === */
   var lineas = remito.length;
  var ok   = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 && (r.unidadesControladas || 0) === _uEspBase(r); }).length;
 var diff = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 && (r.unidadesControladas || 0) !== _uEspBase(r); }).length;
@@ -7618,8 +7635,12 @@ async function enviarReposicion() {
   // Si todavía está verificando el estado del operario, no enviar
   if (_repVerificando) { showToast('⏳ Esperá, verificando disponibilidad del operario...'); return; }
 
+  /* === MULTITAREA INICIO === */
+  // Con la lista de tareas no se pisa nada: si está ocupado, la REP se suma a su lista (sin cartel)
+  var _mtOcupRep = !!(window.MULTITAREA_ON && _repOperarioOcupado);
+  /* === MULTITAREA FIN === */
   // Si el operario está ocupado, pedir confirmación antes de pisar
-  if (_repOperarioOcupado) {
+  if (_repOperarioOcupado /* === MULTITAREA INICIO === */ && !window.MULTITAREA_ON /* === MULTITAREA FIN === */) {
     if (!confirm(operarioNombre + ' ya tiene una tarea asignada.\n¿Querés enviarle esta reposición igual y pisar la tarea actual?')) return;
   }
 
@@ -7724,9 +7745,19 @@ async function enviarReposicion() {
       return !(o.lineas || []).some(function(l) { return (parseInt(l.unidadesControladas, 10) || 0) > 0 || (parseInt(l.cajasEscaneadas, 10) || 0) > 0; });
     }).map(function(o) { return o.id; });
     if (_repViejas.length) {
-      var _alR = await sheetsRead('ALERTAS!A1:A10');
+      var _alR = await sheetsRead(/* === MULTITAREA INICIO === */ window.MULTITAREA_ON ? 'ALERTAS!A1:E10' : /* === MULTITAREA FIN === */ 'ALERTAS!A1:A10');
       var _alTxt = (_alR || []).map(function(r) { return (r && r[0]) ? String(r[0]).trim() : ''; });
       _repViejas = _repViejas.filter(function(id) { return !_alTxt.some(function(v) { return v.indexOf('EN_ESCANEO|' + id) === 0; }); });
+      /* === MULTITAREA INICIO === */
+      // Igual que siempre: la REP vieja sin empezar del mismo palet se borra (no puede haber dos). Además se saca de la lista del operario.
+      if (window.MULTITAREA_ON && _repViejas.length) {
+        (_alR || []).forEach(function(r, idx) {
+          var lst = [];
+          try { lst = JSON.parse((r && r[4]) || '[]') || []; } catch (eL) { lst = []; }
+          lst.forEach(function(t) { if (t && _repViejas.indexOf(t.id) > -1) _mtPost({ op: 'quitar', fila: idx + 1, id: t.id }).catch(function(){}); });
+        });
+      }
+      /* === MULTITAREA FIN === */
       // Alerta de la REP vieja todavía sin aceptar en otro operario → VACIO (la del mismo operario la pisa la nueva)
       _alTxt.forEach(function(v, idx) {
         if (_repViejas.indexOf(v.split('|')[0]) > -1 && (idx + 1) !== filaAlerta)
@@ -7781,21 +7812,29 @@ async function enviarReposicion() {
   // Primero guardar la OC en el Sheet, LUEGO mandar la alerta al operario
   _saveOrdenesToSheets(ordenes).then(function() {
     var valorAlerta = repId + '|' + repOC.proveedor + '|' + repOC.nro + '|' + _getDeviceId() + '|' + Date.now() + '|' + (CURRENT_USER ? CURRENT_USER.name : '');
+    /* === MULTITAREA INICIO === */ if (!_mtOcupRep) /* === MULTITAREA FIN === */ // si está ocupado no se pisa su celda (la REP va solo a su lista)
     fetch(GAS_URL, {
       method: 'POST',
       mode: 'no-cors',
       body: JSON.stringify({ accion: 'setAlerta', valor: valorAlerta, fila: filaAlerta })
     });
+    /* === MULTITAREA INICIO === */
+    if (window.MULTITAREA_ON && typeof _mtAgregar === 'function') _mtAgregar(filaAlerta, repOC, CURRENT_USER ? CURRENT_USER.name : '', _mtOcupRep);
+    /* === MULTITAREA FIN === */
     showToast('✅ Reposición enviada a ' + operarioNombre);
   }).catch(function() {
     // Si falla el save, mandar la alerta igual después de un delay
     setTimeout(function() {
       var valorAlerta = repId + '|' + repOC.proveedor + '|' + repOC.nro + '|' + _getDeviceId() + '|' + Date.now() + '|' + (CURRENT_USER ? CURRENT_USER.name : '');
+      /* === MULTITAREA INICIO === */ if (!_mtOcupRep) /* === MULTITAREA FIN === */ // si está ocupado no se pisa su celda
       fetch(GAS_URL, {
         method: 'POST',
         mode: 'no-cors',
         body: JSON.stringify({ accion: 'setAlerta', valor: valorAlerta, fila: filaAlerta })
       });
+      /* === MULTITAREA INICIO === */
+      if (window.MULTITAREA_ON && typeof _mtAgregar === 'function') _mtAgregar(filaAlerta, repOC, CURRENT_USER ? CURRENT_USER.name : '', _mtOcupRep);
+      /* === MULTITAREA FIN === */
       showToast('✅ Reposición enviada a ' + operarioNombre);
     }, 2000);
   });
@@ -7864,9 +7903,16 @@ function enviarOCAlEscaneo(ocId) {
 // Verifica si el operario de la fila indicada está libre antes de confirmar
 async function _verificarYEnviar(ocId, filaAlerta) {
   var modal = document.getElementById('modal-envio-escaneo');
+  /* === MULTITAREA INICIO === */
+  var _mtOcupEnv = false; // por envío (no global): dos envíos seguidos a operarios distintos no se mezclan
+  /* === MULTITAREA FIN === */
   try {
     var rows = await sheetsRead('ALERTAS!A' + filaAlerta);
     var val = rows && rows[0] && rows[0][0] ? String(rows[0][0]).trim() : 'VACIO';
+    /* === MULTITAREA INICIO === */
+    // Ocupado: no se bloquea; la O.C. se suma a su lista sin pisar su celda
+    if (window.MULTITAREA_ON && val !== 'VACIO' && !val.startsWith('FINALIZADO|')) { _mtOcupEnv = true; val = 'VACIO'; }
+    /* === MULTITAREA FIN === */
     if (val !== 'VACIO' && !val.startsWith('FINALIZADO|')) {
       // Este operario específico está ocupado
       showToast('⚠ Este operario ya tiene una O.C. en escaneo — elegí otro o esperá que termine');
@@ -7876,11 +7922,11 @@ async function _verificarYEnviar(ocId, filaAlerta) {
     // Sin conexión: seguimos igual
   }
   if (modal) modal.remove();
-  _ejecutarEnvioEscaneo(ocId, filaAlerta);
+  _ejecutarEnvioEscaneo(ocId, filaAlerta /* === MULTITAREA INICIO === */, undefined, _mtOcupEnv /* === MULTITAREA FIN === */);
 }
 
 
-async function _ejecutarEnvioEscaneo(ocId, filaAlerta, enviadoPor) {
+async function _ejecutarEnvioEscaneo(ocId, filaAlerta, enviadoPor /* === MULTITAREA INICIO === */, _mtNoPisarParam /* === MULTITAREA FIN === */) {
   if (CURRENT_USER && CURRENT_USER.rol === 'administrativo') {
     showToast('🔄 Preparando envío...');
     await syncOrdenes();
@@ -7898,7 +7944,12 @@ async function _ejecutarEnvioEscaneo(ocId, filaAlerta, enviadoPor) {
     if (idxAct >= 0) { ordenesAct[idxAct].estadoManual = 'controlando'; saveOrdenes(ordenesAct); }
     // try: con la memoria del navegador llena tiraba error y la alerta no salía
     try { localStorage.setItem('oc_en_escaneo', oc.id); } catch(e) {}
+    /* === MULTITAREA INICIO === */
+    var _mtNoPisar = !!(window.MULTITAREA_ON && _mtNoPisarParam);
+    if (window.MULTITAREA_ON && typeof _mtAgregar === 'function') _mtAgregar(filaAlerta, oc, CURRENT_USER.name, _mtNoPisar);
+    /* === MULTITAREA FIN === */
     // Enviar a la celda del operario elegido (ALERTAS!A{filaAlerta})
+    /* === MULTITAREA INICIO === */ if (!_mtNoPisar) /* === MULTITAREA FIN === */
     fetch(GAS_URL, {
       method: 'POST', mode: 'no-cors',
       body: JSON.stringify({
@@ -10929,13 +10980,20 @@ var _busy_checkFinalizadoOC = false;
 function _checkFinalizadoOC() {
   if (_busy_checkFinalizadoOC) return;
   _busy_checkFinalizadoOC = true;
-  sheetsRead('ALERTAS!A1:A10').then(function(rows) {
+  sheetsRead(/* === MULTITAREA INICIO === */ window.MULTITAREA_ON ? 'ALERTAS!A1:F10' : /* === MULTITAREA FIN === */ 'ALERTAS!A1:A10').then(function(rows) {
     if (!rows) return;
+    /* === MULTITAREA INICIO === */
+    // Avisos de terminado guardados en col F (el operario ya arrancó otra tarea) → se leen como si estuvieran en col A
+    if (window.MULTITAREA_ON && typeof _mtExpandirAvisos === 'function') rows = _mtExpandirAvisos(rows);
+    /* === MULTITAREA FIN === */
     rows.forEach(function(row, idx) {
       if (!row || !row[0]) return;
       var val = String(row[0]).trim();
       if (!val || !val.startsWith('FINALIZADO|')) return;
       var fila = idx + 1;
+      /* === MULTITAREA INICIO === */
+      if (row._mtFila) fila = row._mtFila;
+      /* === MULTITAREA FIN === */
 
       var partes = val.split('|');
       var nro    = partes[1] || '';
@@ -10972,6 +11030,9 @@ function _checkFinalizadoOC() {
       if (enviadoPor && enviadoPor !== CURRENT_USER.name) return;
 
       // Limpiar la fila ahora que el admin ya la leyó
+      /* === MULTITAREA INICIO === */
+      if (row._mtF) { _mtPost({ op: 'avisoVisto', fila: fila, valor: val }).catch(function(){}); } else
+      /* === MULTITAREA FIN === */
       fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ accion: 'setAlerta', valor: 'VACIO', fila: fila }) });
 
       var vistas = JSON.parse(sessionStorage.getItem('_alv_fin') || '[]');
@@ -11126,6 +11187,331 @@ async function aceptarAlertaEscaneo() {
   _ejecutarEnvioEscaneo(ocId, fila, enviadoPor);
   switchPanel('scanner');
 }
+
+/* === MULTITAREA INICIO === */
+// 02/12 TEMPORAL (solo ORIGINAL): lista de tareas por operario ("Mis tareas").
+// Apagar: MULTITAREA_ON = false (todo vuelve a funcionar como antes).
+// Quitar: borrar todo lo que está entre las marcas MULTITAREA (HTML y GAS).
+// Lista en ALERTAS col E (fila del operario); avisos de terminado en col F (los lee el supervisor con Revisar alertas).
+var MULTITAREA_ON = true;
+var _mtCola = [];
+var _mtColaFila = null;
+var _mtEnCursoId = '';
+var _mtEmpezando = false;
+var _mtDevueltoId = ''; // la que se acaba de devolver: su EN_ESCANEO puede tardar unos segundos en borrarse
+
+function _mtEsOperario() {
+  return !!(MULTITAREA_ON && CURRENT_USER && CURRENT_USER.rol === 'operario' && CURRENT_USER.filaAlerta);
+}
+function _mtPost(payload) {
+  return fetch(GAS_URL, { method: 'POST', body: JSON.stringify(Object.assign({ accion: 'mtCola' }, payload)) })
+    .then(function(r) { return r.json(); })
+    .then(function(d) {
+      if (!d || !d.ok) throw new Error((d && d.error) || 'error');
+      // GAS sin publicar la versión nueva contesta ok('ok') sin lista: tomarlo como error (no vaciar listas ni dar por sumada una tarea)
+      if (!d.data || !Array.isArray(d.data.cola)) throw new Error('GAS sin mtCola');
+      return d.data;
+    });
+}
+function _mtEsc(s) { return (typeof escHtml === 'function') ? escHtml(String(s == null ? '' : s)) : String(s == null ? '' : s); }
+
+// ── Supervisor: sumar la tarea a la lista del operario (mismo envío de siempre) ──
+function _mtAgregar(fila, oc, de, soloLista) {
+  if (!MULTITAREA_ON || !fila || !oc || !oc.id) return;
+  var item = {
+    id: oc.id,
+    tipo: (oc.esReposicion || String(oc.nro || '').indexOf('REP-') === 0) ? 'REP' : (oc.esPalet ? 'PALET' : 'OC'),
+    nro: oc.nro || '', palet: oc.palet || '', prov: oc.proveedor || '',
+    n: (oc.lineas || []).length, de: de || '', at: Date.now()
+  };
+  var intento = function(k) {
+    _mtPost({ op: 'agregar', fila: fila, item: item }).catch(function() {
+      if (k < 3) setTimeout(function() { intento(k + 1); }, 3000 * k);
+      else if (soloLista) alert('⚠ ATENCIÓN: la tarea ' + (oc.nro || '') + ' NO llegó al operario (sin conexión con la planilla).\n\nVolvé a enviarla.');
+      else showToast('⚠ La tarea ' + (oc.nro || '') + ' llegó al operario pero no quedó en su lista.');
+    });
+  };
+  intento(1);
+}
+
+// ── Supervisor: avisos de terminado guardados en col F, como filas extra para _checkFinalizadoOC ──
+function _mtExpandirAvisos(rows) {
+  var out = [];
+  (rows || []).forEach(function(r, i) {
+    var a = [(r && r[0]) || '']; a._mtFila = i + 1; out.push(a);
+    var av = [];
+    try { av = JSON.parse((r && r[5]) || '[]'); } catch (e) { av = []; }
+    if (!Array.isArray(av)) av = [];
+    av.forEach(function(v) { var b = [String(v || '')]; b._mtFila = i + 1; b._mtF = true; out.push(b); });
+  });
+  return out;
+}
+
+// ── Operario: lista local (para verla aunque se corte internet) ──
+function _mtKey() { return 'mt_cola_' + (CURRENT_USER ? CURRENT_USER.filaAlerta : ''); }
+function _mtGuardarLocal() { try { localStorage.setItem(_mtKey(), JSON.stringify(_mtCola)); } catch (e) {} }
+function _mtCargarLocal() {
+  try { _mtCola = JSON.parse(localStorage.getItem(_mtKey()) || '[]'); } catch (e) { _mtCola = []; }
+  if (!Array.isArray(_mtCola)) _mtCola = [];
+  _mtColaFila = CURRENT_USER ? CURRENT_USER.filaAlerta : null;
+}
+function _mtPendQuitar() { try { var a = JSON.parse(localStorage.getItem('mt_quitar_pend') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+function _mtSetPendQuitar(a) { try { localStorage.setItem('mt_quitar_pend', JSON.stringify(a)); } catch (e) {} }
+
+// Lista que llega de la hoja → se sacan las O.C. eliminadas por el supervisor y las que esta tablet ya terminó
+function _mtAplicarCola(cola) {
+  if (!_mtEsOperario()) return;
+  var fila = CURRENT_USER.filaAlerta;
+  var elim = [];
+  try { elim = JSON.parse(localStorage.getItem('oc_eliminadas') || '[]'); } catch (e) {}
+  var pend = _mtPendQuitar().filter(function(p) { return p.fila === fila; }).map(function(p) { return p.id; });
+  var limpiar = [];
+  _mtCola = (Array.isArray(cola) ? cola : []).filter(function(t) {
+    if (!t || !t.id) return false;
+    if (pend.indexOf(t.id) >= 0) return false;
+    if (elim.indexOf(t.id) >= 0) { limpiar.push(t.id); return false; }
+    return true;
+  }).sort(function(a, b) { return (a.at || 0) - (b.at || 0); });
+  _mtColaFila = fila;
+  _mtGuardarLocal();
+  _mtUI();
+  limpiar.forEach(function(id) { _mtPost({ op: 'quitar', fila: fila, id: id }).catch(function() {}); });
+}
+
+// Sacar una tarea de la lista (al terminarla). El aviso va a col F para el supervisor.
+function _mtQuitar(id, aviso) {
+  if (!_mtEsOperario() || !id) return Promise.resolve(_mtCola);
+  var fila = CURRENT_USER.filaAlerta;
+  var pend = _mtPendQuitar();
+  if (!pend.some(function(p) { return p.id === id && p.fila === fila; })) pend.push({ fila: fila, id: id, aviso: aviso || '' });
+  _mtSetPendQuitar(pend);
+  _mtCola = _mtCola.filter(function(t) { return t.id !== id; });
+  _mtGuardarLocal();
+  _mtUI();
+  return _mtPost({ op: 'quitar', fila: fila, id: id, aviso: aviso || '' }).then(function(data) {
+    _mtSetPendQuitar(_mtPendQuitar().filter(function(p) { return !(p.id === id && p.fila === fila); }));
+    _mtAplicarCola(data.cola);
+    return _mtCola;
+  }).catch(function() { return _mtCola; });
+}
+// Si un "quitar" no llegó (sin señal), se reintenta en el próximo Revisar alertas / Mis tareas
+function _mtReintentarQuitar() {
+  if (!_mtEsOperario()) return Promise.resolve();
+  var fila = CURRENT_USER.filaAlerta;
+  var mias = _mtPendQuitar().filter(function(p) { return p.fila === fila; });
+  if (!mias.length) return Promise.resolve();
+  return Promise.all(mias.map(function(p) {
+    return _mtPost({ op: 'quitar', fila: fila, id: p.id, aviso: p.aviso || '' }).then(function() {
+      _mtSetPendQuitar(_mtPendQuitar().filter(function(x) { return !(x.id === p.id && x.fila === fila); }));
+    }).catch(function() {});
+  }));
+}
+
+// Lee la celda del operario (A = alerta de hoy, E = lista) en UNA lectura
+function _mtLeerFila() {
+  var fila = CURRENT_USER.filaAlerta;
+  return _mtReintentarQuitar().then(function() { return sheetsRead('ALERTAS!A' + fila + ':F' + fila); }).then(function(rows) {
+    var r = (rows && rows[0]) || [];
+    var cola = [];
+    try { cola = JSON.parse(r[4] || '[]'); } catch (e) { cola = []; }
+    var valA = String(r[0] || '').trim();
+    _mtEnCursoId = valA.indexOf('EN_ESCANEO|') === 0 ? (valA.split('|')[1] || '') : '';
+    if (_mtEnCursoId && _mtEnCursoId === _mtDevueltoId) _mtEnCursoId = '';
+    _mtAplicarCola(cola);
+    return { rows: rows, valA: valA };
+  });
+}
+
+// Revisar alertas del operario (reemplaza a _checkAlertaEscaneo cuando MULTITAREA_ON)
+function _mtRevisarOperario() {
+  _mtLeerFila().then(function(res) {
+    var valA = res.valA;
+    var idA = valA.split('|')[0];
+    var alertaFueraDeLista = valA && valA !== 'VACIO' && valA.indexOf('EN_ESCANEO') !== 0 && valA.indexOf('FINALIZADO') !== 0 &&
+      !_mtCola.some(function(t) { return t.id === idA; });
+    if (alertaFueraDeLista || _mtCola.length === 0) { _checkAlertaEscaneo(res.rows); return; }
+    if (remito.length > 0) { showToast('📋 Tenés ' + _mtCola.length + ' tarea' + (_mtCola.length !== 1 ? 's' : '') + ' en tu lista'); return; }
+    _mtAbrirSiguiente();
+  }).catch(function() { _checkAlertaEscaneo(); });
+}
+
+// ── Pantallas del operario ──
+function _mtTipoTxt(t) { return t.tipo === 'REP' ? '🔁 REPOSICIÓN' : (t.tipo === 'PALET' ? '📦 CONTROLAR PALET' : '📦 CONTROLAR O.C.'); }
+function _mtNombreTxt(t) {
+  if (t.palet && t.palet !== '—') return 'Palet ' + t.palet;
+  return t.nro ? 'O.C. ' + t.nro : 'Tarea';
+}
+function _mtHora(t) { try { return new Date(t.at).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+function _mtEstaEnCurso(t) { return (remitoDatos && remitoDatos.ocId === t.id && remito.length > 0) || (_mtEnCursoId && _mtEnCursoId === t.id); }
+
+function _mtModal() {
+  var m = document.getElementById('mt-modal');
+  if (!m) {
+    m = document.createElement('div');
+    m.id = 'mt-modal';
+    m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.65);z-index:10000;display:none;align-items:center;justify-content:center;padding:12px;';
+    document.body.appendChild(m);
+  }
+  return m;
+}
+function _mtCerrarModal() { var m = document.getElementById('mt-modal'); if (m) m.style.display = 'none'; }
+var _mtIdsDibujados = [];
+function _mtBtnId(id) { _mtIdsDibujados.push(id); return '_mtEmpezar(_mtIdsDibujados[' + (_mtIdsDibujados.length - 1) + '])'; }
+var _mtBtnGrande = 'display:block;width:100%;padding:18px 12px;font-size:20px;font-weight:700;border-radius:10px;border:none;cursor:pointer;margin-top:12px;';
+
+function _mtAbrirSiguiente() {
+  if (!_mtEsOperario() || remito.length > 0 || !_mtCola.length) return;
+  var t = _mtCola.find(function(x) { return _mtEnCursoId && x.id === _mtEnCursoId; }) || _mtCola[0];
+  _mtIdsDibujados = [];
+  var m = _mtModal();
+  var enCurso = _mtEstaEnCurso(t);
+  m.innerHTML =
+    '<div style="background:var(--c-surface,#fff);color:var(--c-text,#111);border-radius:14px;padding:26px 22px;max-width:460px;width:100%;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,0.4);">' +
+      '<div style="font-size:16px;color:var(--c-text3,#666);margin-bottom:6px;">' + (enCurso ? 'Tarea sin terminar' : 'Siguiente tarea') + '</div>' +
+      '<div style="font-size:22px;font-weight:800;margin-bottom:6px;">' + _mtEsc(_mtTipoTxt(t)) + '</div>' +
+      '<div style="font-size:26px;font-weight:800;margin-bottom:8px;">' + _mtEsc(_mtNombreTxt(t)) + '</div>' +
+      '<div style="font-size:16px;color:var(--c-text2,#444);">' + (t.n || 0) + ' artículo' + (t.n !== 1 ? 's' : '') + (t.de ? ' · la mandó ' + _mtEsc(t.de) : '') + '</div>' +
+      '<div style="font-size:15px;color:var(--c-text3,#666);margin-top:4px;">Tenés ' + _mtCola.length + ' tarea' + (_mtCola.length !== 1 ? 's' : '') + ' en tu lista</div>' +
+      '<button style="' + _mtBtnGrande + 'background:#16a34a;color:#fff;" onclick="' + _mtBtnId(t.id) + '">▶ ' + (enCurso ? 'SEGUIR' : 'EMPEZAR') + '</button>' +
+      '<button style="' + _mtBtnGrande + 'background:#e5e7eb;color:#111;" onclick="_mtAbrirLista(false)">📋 Volver a la lista</button>' +
+    '</div>';
+  m.style.display = 'flex';
+}
+
+function _mtAbrirLista(leer) {
+  if (!_mtEsOperario()) return;
+  var m = _mtModal();
+  _mtIdsDibujados = [];
+  var filas = _mtCola.map(function(t, i) {
+    var enCurso = _mtEstaEnCurso(t);
+    return '<div style="border:2px solid ' + (enCurso ? '#2563eb' : 'var(--c-border,#ddd)') + ';border-radius:12px;padding:14px;margin-bottom:12px;text-align:left;">' +
+        '<div style="font-size:18px;font-weight:800;">' + (i + 1) + '. ' + _mtEsc(_mtTipoTxt(t)) + (enCurso ? ' <span style="color:#2563eb;">· EN CURSO</span>' : '') + '</div>' +
+        '<div style="font-size:22px;font-weight:800;margin:4px 0;">' + _mtEsc(_mtNombreTxt(t)) + '</div>' +
+        '<div style="font-size:15px;color:var(--c-text2,#444);">' + (t.n || 0) + ' artículo' + (t.n !== 1 ? 's' : '') + ' · llegó ' + _mtHora(t) + (t.de ? ' · ' + _mtEsc(t.de) : '') + '</div>' +
+        '<button style="' + _mtBtnGrande + 'background:' + (enCurso ? '#2563eb' : '#16a34a') + ';color:#fff;" onclick="' + _mtBtnId(t.id) + '">▶ ' + (enCurso ? 'SEGUIR' : 'EMPEZAR') + '</button>' +
+      '</div>';
+  }).join('');
+  m.innerHTML =
+    '<div style="background:var(--c-surface,#fff);color:var(--c-text,#111);border-radius:14px;padding:22px 18px;max-width:520px;width:100%;max-height:92vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,0.4);">' +
+      '<div style="font-size:24px;font-weight:800;margin-bottom:14px;text-align:center;">📋 Mis tareas (' + _mtCola.length + ')</div>' +
+      (leer ? '<div id="mt-leyendo" style="font-size:15px;text-align:center;color:var(--c-text3,#666);margin-bottom:10px;">Buscando tareas nuevas...</div>' : '') +
+      (filas || '<div style="font-size:18px;text-align:center;padding:20px 6px;">No tenés tareas.<br><br>Cuando te manden una, tocá <b>🔄 Revisar alertas</b>.</div>') +
+      '<button style="' + _mtBtnGrande + 'background:#e5e7eb;color:#111;" onclick="_mtCerrarModal()">Cerrar</button>' +
+    '</div>';
+  m.style.display = 'flex';
+  if (leer) {
+    _mtLeerFila().then(function() {
+      var mm = document.getElementById('mt-modal');
+      if (document.getElementById('mt-leyendo') && mm && mm.style.display !== 'none') _mtAbrirLista(false);
+    }).catch(function() {
+      var l = document.getElementById('mt-leyendo'); if (l) l.textContent = 'Sin conexión: se muestra la última lista guardada';
+    });
+  }
+}
+
+async function _mtEmpezar(id) {
+  if (!_mtEsOperario() || _mtEmpezando) return;
+  _mtEmpezando = true;
+  try {
+    var t = _mtCola.find(function(x) { return x.id === id; });
+    if (!t) { alert('Esta tarea ya no está en tu lista.'); _mtAbrirLista(false); return; }
+    if (remito.length > 0) {
+      if (remitoDatos.ocId === id) { _mtCerrarModal(); switchPanel('scanner'); return; }
+      alert('Ya tenés una tarea empezada.\n\nTerminala o tocá "Devolver" antes de empezar otra.');
+      return;
+    }
+    showToast('Revisando...');
+    var res = null;
+    try { res = await _mtLeerFila(); } catch (e) { res = null; }
+    if (res) {
+      if (!_mtCola.some(function(x) { return x.id === id; })) { alert('Esta tarea ya no está en tu lista.'); _mtAbrirLista(false); return; }
+      if (_mtEnCursoId && _mtEnCursoId !== id && _mtCola.some(function(x) { return x.id === _mtEnCursoId; })) {
+        alert('Ya tenés otra tarea empezada (puede ser en otra tablet).\n\nTerminala o devolvela primero.');
+        _mtAbrirLista(false);
+        return;
+      }
+      if (_mtEnCursoId === id && !confirm('Esta tarea figura empezada (puede ser en otra tablet).\n\n¿Empezarla acá? Si la tiene otra tablet, NO la termines en las dos.')) return;
+    }
+    _mtCerrarModal();
+    // Mismo camino que "Cargar y empezar escaneo" de siempre
+    _alertaEscaneoOcId = id;
+    _alertaEscaneoFila = CURRENT_USER.filaAlerta;
+    _alertaEscaneoEnviadoPor = t.de || '';
+    if (_mtDevueltoId === id) _mtDevueltoId = '';
+    await aceptarAlertaEscaneo();
+    if (remitoDatos.ocId !== id) {
+      var elim = [];
+      try { elim = JSON.parse(localStorage.getItem('oc_eliminadas') || '[]'); } catch (e) {}
+      _liberarAlertaDeOC(id);
+      if (elim.indexOf(id) >= 0) {
+        _mtQuitar(id, '');
+        alert('Esta tarea la borró el supervisor. Se sacó de tu lista.');
+      } else {
+        if (navigator.onLine && confirm('No se pudo cargar esta tarea (puede que ya no exista).\n\n¿Sacarla de tu lista?\n\nCancelar = dejarla y probar de nuevo.')) _mtQuitar(id, '');
+      }
+      return;
+    }
+    _mtEnCursoId = id;
+    _mtUI();
+  } finally { _mtEmpezando = false; }
+}
+
+// Devolver: la tarea vuelve a la lista como pendiente. Se borra lo escaneado en esta tablet; no se descuenta nada.
+function _mtDevolver() {
+  var id = remitoDatos && remitoDatos.ocId;
+  if (!_mtEsOperario() || !id || !_mtCola.some(function(x) { return x.id === id; })) return;
+  if (window._busy_finalizarControl) { showToast('Esperá, se está finalizando'); return; }
+  if (!navigator.onLine) { alert('Sin señal: no se puede devolver ahora.\n\nSeguí con la tarea o probá cuando vuelva la señal.'); return; }
+  if (!confirm('¿Devolver esta tarea a tu lista?\n\nSe borra lo escaneado en esta tablet y NO se descuenta nada.\nDespués la podés volver a empezar.')) return;
+  remito = []; registro = []; itemsFueraOC = []; remitoDatos = {};
+  _registroSincronizadoHasta = 0;
+  renderTablaRemito(); renderTablaControl(); renderRegistro(); renderItemsFueraOC(); updateMetrics();
+  var infoEl = document.getElementById('scan-remito-info');
+  if (infoEl) infoEl.textContent = 'Sin remito activo';
+  clearSession();
+  localStorage.removeItem('oc_en_escaneo');
+  _liberarAlertaDeOC(id);
+  if (_mtEnCursoId === id) _mtEnCursoId = '';
+  _mtDevueltoId = id;
+  switchPanel('scanner');
+  showToast('Tarea devuelta a tu lista');
+  _mtUI();
+  _mtAbrirLista(false);
+}
+
+// Botones: "Mis tareas" (arriba, al lado de Revisar alertas) y "Devolver" (en Escaneo). Solo operarios.
+function _mtUI() {
+  if (!MULTITAREA_ON) return;
+  var es = _mtEsOperario();
+  if (es && _mtColaFila !== CURRENT_USER.filaAlerta) _mtCargarLocal();
+  var b = document.getElementById('mt-btn-lista');
+  if (!b) {
+    var rev = document.querySelector('button[onclick="revisarAlertas()"]');
+    if (rev) {
+      b = document.createElement('button');
+      b.id = 'mt-btn-lista';
+      b.style.cssText = 'margin-left:8px;padding:6px 14px;border-radius:8px;border:2px solid #16a34a;background:#16a34a;color:#fff;cursor:pointer;font-size:16px;font-weight:700;display:none;';
+      b.onclick = function() { _mtAbrirLista(true); };
+      rev.insertAdjacentElement('afterend', b);
+    }
+  }
+  if (b) { b.style.display = es ? '' : 'none'; b.textContent = '📋 Mis tareas (' + (es ? _mtCola.length : 0) + ')'; }
+  var d = document.getElementById('mt-btn-devolver');
+  if (!d) {
+    var row = document.querySelector('#panel-scanner .btn-row');
+    if (row) {
+      d = document.createElement('button');
+      d.id = 'mt-btn-devolver';
+      d.className = 'btn';
+      d.style.cssText = 'font-size:16px;font-weight:700;padding:10px 16px;border:2px solid #d97706;color:#d97706;display:none;';
+      d.textContent = '↩ Devolver tarea';
+      d.onclick = _mtDevolver;
+      row.insertBefore(d, row.firstChild);
+    }
+  }
+  if (d) d.style.display = (es && remitoDatos && remitoDatos.ocId && remito.length > 0 && _mtCola.some(function(x) { return x.id === remitoDatos.ocId; })) ? '' : 'none';
+}
+/* === MULTITAREA FIN === */
 </script>
 
 
