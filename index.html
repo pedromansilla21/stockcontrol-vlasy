@@ -6469,7 +6469,7 @@ function guardarOCActual() {
 function updateBadgeOrdenes() {
   var ordenes = loadOrdenes().filter(function(oc) {
     if (oc.origen === 'admin_compras' && !oc.enviadoSupervisor) return false;
-    if (oc.esReposicion === true) return false;
+    if (oc.esReposicion === true || String(oc.nro || '').indexOf('REP-') === 0) return false; // 03/12
     return true;
   });
   var badge = document.getElementById('badge-ordenes');
@@ -6665,7 +6665,7 @@ function renderOrdenes() {
   // Supervisor NO ve OCs de admin_compras hasta que sean enviadas
   ordenes = ordenes.filter(function(oc) {
     if (oc.origen === 'admin_compras' && !oc.enviadoSupervisor) return false;
-    if (oc.esReposicion === true) return false; // Las reposiciones no aparecen en el reporte
+    if (oc.esReposicion === true || String(oc.nro || '').indexOf('REP-') === 0) return false; // Las reposiciones no aparecen en el reporte (03/12: también las viejas sin la marca)
     return true;
   });
   var search = (document.getElementById('oc-search') ? document.getElementById('oc-search').value : '').toLowerCase().trim();
@@ -11530,12 +11530,12 @@ function _mtVerOperarios() {
     ops.forEach(function(u) {
       var r = (rows && rows[u.filaAlerta - 1]) || [];
       var a = String(r[0] || '').trim(), p = a.split('|'), tareas = [], idAhora = '';
-      if (a.indexOf('EN_ESCANEO|') === 0) { idAhora = p[1]; tareas.push({ est: '🔵 Escaneando', txt: nomDe(p[1]) }); }
-      else if (a && a !== 'VACIO' && a.indexOf('FINALIZADO|') !== 0) { idAhora = p[0]; tareas.push({ est: '🟡 Sin aceptar', txt: nomDe(p[0], p[2]), de: p[5] || '' }); }
+      if (a.indexOf('EN_ESCANEO|') === 0) { idAhora = p[1]; tareas.push({ est: '🔵 Escaneando', txt: nomDe(p[1]), id: p[1], fila: u.filaAlerta, escaneando: true }); }
+      else if (a && a !== 'VACIO' && a.indexOf('FINALIZADO|') !== 0) { idAhora = p[0]; tareas.push({ est: '🟡 Sin aceptar', txt: nomDe(p[0], p[2]), de: p[5] || '', id: p[0], fila: u.filaAlerta, enA: true, esRep: p[0].indexOf('REP_') === 0 || String(p[2] || '').indexOf('REP-') === 0 }); }
       var lst = []; try { lst = JSON.parse(r[4] || '[]'); } catch (e) { lst = []; }
       (Array.isArray(lst) ? lst : []).forEach(function(t) {
         if (!t || !t.id || t.id === idAhora) return;
-        tareas.push({ est: t.tipo === 'REP' ? '🔁 REP' : '📦 Control', txt: _mtNombreTxt(t), hora: _mtHora(t), de: t.de || '' });
+        tareas.push({ est: t.tipo === 'REP' ? '🔁 REP' : '📦 Control', txt: _mtNombreTxt(t), hora: _mtHora(t), de: t.de || '', id: t.id, fila: u.filaAlerta, esRep: t.tipo === 'REP' });
       });
       if (tareas.length) _mtSupDatos.push({ nombre: u.name, tareas: tareas });
     });
@@ -11556,11 +11556,13 @@ function _mtSupDibujar(msg) {
         (on ? 'background:#2563eb;color:#fff;' : 'background:transparent;color:var(--c-text,#111);') + '">' + _mtEsc(o.nombre) + ' (' + o.tareas.length + ')</button>';
     }).join('') + '</div>' +
     sel.tareas.map(function(t, i) {
+      var _iSel = _mtSupDatos.indexOf(sel);
       return '<div style="display:flex;gap:8px;align-items:baseline;padding:7px 2px;border-top:1px solid var(--c-border,#e5e7eb);font-size:15px;">' +
         '<span style="font-weight:700;min-width:18px;">' + (i + 1) + '.</span>' +
         '<span style="min-width:108px;">' + _mtEsc(t.est) + '</span>' +
         '<span style="font-weight:800;flex:1;">' + _mtEsc(t.txt) + '</span>' +
-        '<span style="font-size:12px;color:var(--c-text3,#666);text-align:right;">' + _mtEsc([t.hora, t.de].filter(Boolean).join(' · ')) + '</span></div>';
+        '<span style="font-size:12px;color:var(--c-text3,#666);text-align:right;">' + _mtEsc([t.hora, t.de].filter(Boolean).join(' · ')) + '</span>' +
+        (t.escaneando ? '' : '<button onclick="_mtSupQuitar(' + _iSel + ',' + i + ')" title="Quitar" style="padding:2px 8px;border-radius:6px;border:1px solid #dc2626;background:transparent;color:#dc2626;cursor:pointer;font-size:13px;font-weight:700;">✕</button>') + '</div>';
     }).join('');
   }
   m.innerHTML = '<div style="background:var(--c-surface,#fff);color:var(--c-text,#111);border-radius:12px;padding:14px;max-width:420px;width:100%;max-height:80vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,0.4);">' +
@@ -11570,6 +11572,25 @@ function _mtSupDibujar(msg) {
       '<button onclick="_mtCerrarModal()" title="Cerrar" style="padding:4px 10px;border-radius:8px;border:none;background:#e5e7eb;color:#111;cursor:pointer;font-size:15px;">✕</button></div>' +
     '</div>' + cuerpo + '</div>';
   m.style.display = 'flex';
+}
+// 03/12: ✕ Quitar (supervisor). REP → se saca de la lista y se ELIMINA (no descuenta nada). Control O.C./palet → solo sale de la lista
+// (la O.C. sigue en Reporte O.C.). Si estaba sin aceptar en la celda A, la celda vuelve a VACIO. Escaneando: sin botón.
+async function _mtSupQuitar(i, j) {
+  var o = _mtSupDatos && _mtSupDatos[i], t = o && o.tareas[j];
+  if (!t || t.escaneando || !t.id) return;
+  if (!confirm(t.esRep
+      ? '¿Quitar la ' + t.txt + ' de ' + o.nombre + ' y ELIMINAR la reposición?\n\nNo se descuenta nada.'
+      : '¿Sacar ' + t.txt + ' de la lista de ' + o.nombre + '?\n\nLa O.C. queda en Reporte O.C. para mandarla de nuevo.')) return;
+  try { await _mtPost({ op: 'quitar', fila: t.fila, id: t.id }); }
+  catch (e) { alert('Sin conexión con la planilla: no se pudo quitar. Probá de nuevo.'); return; }
+  if (t.esRep) {
+    var _c = window.confirm; window.confirm = function() { return true; }; // ya se confirmó arriba
+    try { eliminarOC(t.id); } finally { window.confirm = _c; }               // col D + ORDENES + celda A del operario
+  } else if (t.enA) {
+    fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ accion: 'setAlerta', valor: 'VACIO', fila: t.fila }) });
+  }
+  showToast(t.esRep ? 'Reposición quitada y eliminada' : 'Tarea sacada de la lista');
+  setTimeout(_mtVerOperarios, 1200);
 }
 function _mtUISupervisor() {} // 03/12: el acceso está en el menú (Sistema → Tareas operarios)
 /* === MULTITAREA FIN === */
