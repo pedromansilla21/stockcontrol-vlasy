@@ -9672,6 +9672,7 @@ function _completarLogin(selected) {
 }
 
 function aplicarRol(rol) {
+  /* === MULTITAREA INICIO === */ setTimeout(function() { if (typeof _mtUI === 'function') { try { _mtUI(); } catch (eMt) {} } }, 0); /* === MULTITAREA FIN === */
   var esOperario     = rol === 'operario';
   var esBuscador     = rol === 'buscador';
   var esAdminCompras = rol === 'admin_compras';
@@ -11482,6 +11483,7 @@ function _mtDevolver() {
 // Botones: "Mis tareas" (arriba, al lado de Revisar alertas) y "Devolver" (en Escaneo). Solo operarios.
 function _mtUI() {
   if (!MULTITAREA_ON) return;
+  try { _mtUISupervisor(); } catch (eSup) {} // 03/12
   var es = _mtEsOperario();
   if (es && _mtColaFila !== CURRENT_USER.filaAlerta) _mtCargarLocal();
   var b = document.getElementById('mt-btn-lista');
@@ -11510,6 +11512,62 @@ function _mtUI() {
     }
   }
   if (d) d.style.display = (es && remitoDatos && remitoDatos.ocId && remito.length > 0 && _mtCola.some(function(x) { return x.id === remitoDatos.ocId; })) ? '' : 'none';
+}
+
+// ── 03/12 Supervisor: "👥 Tareas de operarios" (qué tiene cada operario: ahora + su lista). 1 lectura al abrir. ──
+function _mtEsSupervisor() { return !!(MULTITAREA_ON && CURRENT_USER && CURRENT_USER.rol === 'administrativo'); }
+function _mtVerOperarios() {
+  if (!_mtEsSupervisor()) return;
+  var m = _mtModal();
+  var marco = function(cuerpo) {
+    m.innerHTML = '<div style="background:var(--c-surface,#fff);color:var(--c-text,#111);border-radius:14px;padding:20px 16px;max-width:560px;width:100%;max-height:92vh;overflow-y:auto;box-shadow:0 8px 32px rgba(0,0,0,0.4);">' +
+      '<div style="font-size:22px;font-weight:800;margin-bottom:12px;text-align:center;">👥 Tareas de operarios</div>' + cuerpo +
+      '<div style="display:flex;gap:8px;margin-top:12px;">' +
+        '<button style="flex:1;padding:12px;font-size:16px;font-weight:700;border-radius:10px;border:none;background:#2563eb;color:#fff;cursor:pointer;" onclick="_mtVerOperarios()">🔄 Actualizar</button>' +
+        '<button style="flex:1;padding:12px;font-size:16px;font-weight:700;border-radius:10px;border:none;background:#e5e7eb;color:#111;cursor:pointer;" onclick="_mtCerrarModal()">Cerrar</button>' +
+      '</div></div>';
+    m.style.display = 'flex';
+  };
+  marco('<div style="text-align:center;padding:20px;color:var(--c-text3,#666);">Leyendo...</div>');
+  sheetsRead('ALERTAS!A1:E10').then(function(rows) {
+    var ords = []; try { ords = loadOrdenes() || []; } catch (e) {}
+    var nroDe = function(id) { var o = ords.find(function(x) { return x.id === id; }); return o ? ((o.palet && o.palet !== '—') ? 'Palet ' + o.palet : 'O.C. ' + (o.nro || id)) : id; };
+    var ops = (loadUsers() || []).filter(function(u) { return u.rol === 'operario' && u.filaAlerta; })
+      .sort(function(a, b) { return Number(a.filaAlerta) - Number(b.filaAlerta); });
+    var html = ops.map(function(u) {
+      var r = (rows && rows[u.filaAlerta - 1]) || [];
+      var a = String(r[0] || '').trim(), p = a.split('|'), ahora = '', idAhora = '';
+      if (a.indexOf('EN_ESCANEO|') === 0) { idAhora = p[1]; ahora = '🔵 Escaneando: <b>' + _mtEsc(nroDe(p[1])) + '</b>'; }
+      else if (a.indexOf('FINALIZADO|') === 0) ahora = '✅ Terminó ' + _mtEsc(p[1] || '') + ' (aviso sin ver)';
+      else if (a && a !== 'VACIO') { idAhora = p[0]; ahora = '🟡 Le llegó, sin aceptar: <b>' + _mtEsc(p[2] || nroDe(p[0])) + '</b>' + (p[5] ? ' · la mandó ' + _mtEsc(p[5]) : ''); }
+      else ahora = '⚪ Libre';
+      var lst = []; try { lst = JSON.parse(r[4] || '[]'); } catch (e) { lst = []; }
+      if (!Array.isArray(lst)) lst = [];
+      lst = lst.filter(function(t) { return t && t.id && t.id !== idAhora; });
+      var items = lst.map(function(t, i) {
+        return '<div style="font-size:15px;padding:4px 0;border-top:1px solid var(--c-border,#eee);">' + (i + 1) + '. ' + _mtEsc(_mtTipoTxt(t)) + ' · <b>' + _mtEsc(_mtNombreTxt(t)) + '</b>' +
+          '<span style="color:var(--c-text3,#666);"> · ' + _mtHora(t) + (t.de ? ' · ' + _mtEsc(t.de) : '') + '</span></div>';
+      }).join('');
+      return '<div style="border:2px solid var(--c-border,#ddd);border-radius:12px;padding:12px;margin-bottom:10px;">' +
+        '<div style="font-size:18px;font-weight:800;">' + _mtEsc(u.name) + (lst.length ? ' <span style="color:#16a34a;">· ' + lst.length + ' en lista</span>' : '') + '</div>' +
+        '<div style="font-size:15px;margin:4px 0;">' + ahora + '</div>' + items + '</div>';
+    }).join('');
+    marco(html || '<div style="text-align:center;padding:20px;">No hay operarios con fila de alerta.</div>');
+  }).catch(function() { marco('<div style="text-align:center;padding:20px;">Sin conexión con la planilla. Probá de nuevo.</div>'); });
+}
+function _mtUISupervisor() {
+  var b = document.getElementById('mt-btn-operarios');
+  if (!b) {
+    var rev = document.querySelector('button[onclick="revisarAlertas()"]');
+    if (!rev) return;
+    b = document.createElement('button');
+    b.id = 'mt-btn-operarios';
+    b.style.cssText = 'margin-left:8px;padding:6px 14px;border-radius:8px;border:2px solid #2563eb;background:#2563eb;color:#fff;cursor:pointer;font-size:16px;font-weight:700;display:none;';
+    b.textContent = '👥 Tareas de operarios';
+    b.onclick = _mtVerOperarios;
+    rev.insertAdjacentElement('afterend', b);
+  }
+  b.style.display = _mtEsSupervisor() ? '' : 'none';
 }
 /* === MULTITAREA FIN === */
 </script>
