@@ -3782,14 +3782,18 @@ function abrirPanelCompletarControl() {
         '<div style="font-size:11px; font-weight:700; color:var(--c-amber); text-transform:uppercase; letter-spacing:0.06em; margin:16px 0 8px;">' +
           '<i class="ti ti-alert-triangle"></i> Productos fuera de esta O.C. — completá su fecha/lote igual' +
         '</div>' +
+        // Mismo wrapper/anchos que la tabla de líneas de la O.C. (arriba): scroll
+        // horizontal en tablet para que no se corten Palet/Contenedor/Dividir.
         '<div class="card" style="padding:0;overflow:hidden; border-color:var(--c-amber);">' +
-          '<table class="completar-table">' +
+          '<div style="overflow-x:auto; -webkit-overflow-scrolling:touch;">' +
+          '<table class="completar-table" style="min-width:900px;">' +
             '<thead><tr>' +
-              '<th>Código</th><th>Descripción</th><th style="text-align:center;">Cant.</th>' +
-              '<th>Venc. (MM/AAAA)</th><th>Lote</th><th>Tipo Fecha</th><th>Palet</th><th>Contenedor</th><th></th>' +
+              '<th style="width:60px;">Código</th><th style="max-width:200px;min-width:100px;">Descripción</th><th style="text-align:center;width:80px;">Cant.</th>' +
+              '<th style="width:150px;">Venc. (MM/AAAA)</th><th style="width:90px;">Lote</th><th style="width:120px;">Tipo Fecha</th><th style="width:80px;">Palet</th><th style="width:90px;">Contenedor</th><th style="width:80px;"></th>' +
             '</tr></thead>' +
             '<tbody>' + tbodyFuera + '</tbody>' +
           '</table>' +
+          '</div>' +
         '</div>';
     }
   }
