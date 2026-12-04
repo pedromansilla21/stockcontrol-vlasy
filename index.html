@@ -2218,7 +2218,7 @@ async function _sincronizarEscaneosANube() {
     var upCajaDiv = parseInt(linea && (linea.unidadesPorCaja || linea.cantCaja) || 1, 10) || 1;
     var tieneDiv = linea && linea.divisiones && linea.divisiones.length > 0;
     var codKey = String(r.cod).trim();
-    var _fila = function(fecha, lote, palet, cant) {
+    var _fila = function(fecha, lote, palet, cant, cont) {
       return [
         remitoDatos.nro || '',
         remitoDatos.ocId || '',
@@ -2229,7 +2229,7 @@ async function _sincronizarEscaneosANube() {
         fecha,
         lote,
         palet,
-        r.contenedor || '',
+        cont || r.contenedor || '',   // 04/12: contenedor de la línea/parte si lo tiene
         operarioReal,
         r.hora || ''
       ];
@@ -2246,7 +2246,7 @@ async function _sincronizarEscaneosANube() {
       var _pushDiv = function(j, cant) {
         var dv = linea.divisiones[j];
         asig[j] = (asig[j] || 0) + cant;
-        filas.push(_fila(_fechaDiv(dv), dv.lote || (r.lote || ''), dv.palet || (r.palet || ''), cant));
+        filas.push(_fila(_fechaDiv(dv), dv.lote || (r.lote || ''), dv.palet || (r.palet || ''), cant, dv.contenedor));
       };
       if (resto > 0) {
         for (var _j = 0; _j < nDiv && resto > 0; _j++) {
@@ -2262,7 +2262,7 @@ async function _sincronizarEscaneosANube() {
           var sacarSd = Math.min(-resto, sd.cant);
           sd.cant -= sacarSd;
           resto += sacarSd;
-          filas.push(_fila(sd.fecha, sd.lote, sd.palet, -sacarSd));
+          filas.push(_fila(sd.fecha, sd.lote, sd.palet, -sacarSd, sd.cont));
         }
         for (var _k = nDiv - 1; _k >= 0 && resto < 0; _k--) {
           var sacar = (_k === 0) ? -resto : Math.min(-resto, Math.max((asig[_k] || 0) - _uDiv(_k), 0));
@@ -2276,6 +2276,7 @@ async function _sincronizarEscaneosANube() {
     var fechaFinal = (linea && linea.fechaLote) ? linea.fechaLote : (r.fecha || '');
     var loteFinal  = (linea && linea.lote)  ? linea.lote  : (r.lote  || '');
     var paletFinal = (linea && linea.palet) ? linea.palet : (r.palet || '');
+    var contFinal  = (linea && linea.contenedor) ? linea.contenedor : '';
     // Unidades: corrección = negativo; EAN suelto = 1 (antes siempre una caja)
     var cantFinal = r.correccion ? (r.cantidad || 0) : (typeof r.unidades === 'number' ? r.unidades : (r.unidadesXCaja || ''));
     // Varios lotes: repartir por UNIDADES lo que le falta a cada lote. Antes
@@ -2290,22 +2291,22 @@ async function _sincronizarEscaneosANube() {
         if (faltaN <= 0) continue;
         var ponerN = Math.min(restoN, faltaN);
         asigN[_i] = (asigN[_i] || 0) + ponerN;
-        filas.push(_fila(_fechaDiv(dvN), dvN.lote || (r.lote || ''), dvN.palet || (r.palet || ''), ponerN));
+        filas.push(_fila(_fechaDiv(dvN), dvN.lote || (r.lote || ''), dvN.palet || (r.palet || ''), ponerN, dvN.contenedor));
         restoN -= ponerN;
       }
       if (restoN > 0) {
         // Escaneado de más que no entra en ningún lote
-        var sdN = _sinDiv[codKey] || (_sinDiv[codKey] = { fecha: fechaFinal, lote: loteFinal, palet: paletFinal, cant: 0 });
+        var sdN = _sinDiv[codKey] || (_sinDiv[codKey] = { fecha: fechaFinal, lote: loteFinal, palet: paletFinal, cont: contFinal, cant: 0 });
         sdN.cant += restoN;
-        filas.push(_fila(sdN.fecha, sdN.lote, sdN.palet, restoN));
+        filas.push(_fila(sdN.fecha, sdN.lote, sdN.palet, restoN, sdN.cont));
       }
       return;
     }
-    filas.push(_fila(fechaFinal, loteFinal, paletFinal, cantFinal));
+    filas.push(_fila(fechaFinal, loteFinal, paletFinal, cantFinal, contFinal));
   });
      var _gr = {}, _grOrden = [];
     filas.forEach(function(f) {
-      var k = [f[1], f[2], f[7], f[6], f[8], f[10]].join('|');
+      var k = [f[1], f[2], f[7], f[6], f[8], f[10], f[9]].join('|');
       if (!_gr[k]) { _gr[k] = f.slice(); _gr[k][5] = 0; _grOrden.push(k); }
       _gr[k][5] += (parseInt(f[5], 10) || 0);
       _gr[k][11] = f[11];
@@ -3741,6 +3742,7 @@ function abrirPanelCompletarControl() {
               '<td><input type="text" id="cc-fuera-lote-' + j + '" value="' + escHtml(x.lote || '') + '" placeholder="Ej: L-2024" /></td>' +
               '<td><select id="cc-fuera-tipofecha-' + j + '" style="height:32px; font-size:12px; padding:4px 6px; width:110px;"><option value="">-- Tipo --</option><option value="Troquelado"' + (x.tipoFecha === 'Troquelado' ? ' selected' : '') + '>Troquelado</option><option value="Impreso"' + (x.tipoFecha === 'Impreso' ? ' selected' : '') + '>Impreso</option></select></td>' +
               '<td><input type="text" id="cc-fuera-palet-' + j + '" value="' + escHtml(x.palet || _paletDef) + '" placeholder="Ej: P-01" /></td>' +
+              '<td><input type="text" id="cc-fuera-contenedor-' + j + '" value="' + escHtml(x.contenedor || '') + '" placeholder="Ej: CTR-01" autocomplete="off" /></td>' +
               '<td style="text-align:center;"><button type="button" class="btn btn-sm" onclick="toggleDividirFuera(' + j + ')" style="font-size:11px; padding:4px 8px;"><i class="ti ti-git-branch"></i> Dividir</button></td>' +
             '</tr>';
         } else {
@@ -3749,7 +3751,7 @@ function abrirPanelCompletarControl() {
             '<tr style="background:var(--c-bg2);">' +
               '<td><span style="font-family:monospace;color:var(--c-text2);font-size:11px;">' + escHtml(x.cod) + '</span></td>' +
               '<td colspan="3">' + escHtml(x.desc) + ' <span style="font-size:10px;color:var(--c-text3);">— dividido en ' + x.divisiones.length + ' parte(s) · ' + (x.unidadesTotal||0) + ' u. total</span></td>' +
-              '<td colspan="3"></td>' +
+              '<td colspan="4"></td>' +
               '<td style="text-align:center;"><button type="button" class="btn btn-sm" onclick="cerrarDivisionFuera(' + j + ')" style="font-size:11px; padding:4px 8px; color:var(--c-red);"><i class="ti ti-x"></i> Cerrar división</button></td>' +
             '</tr>';
           // Sub-filas por división
@@ -3767,10 +3769,11 @@ function abrirPanelCompletarControl() {
                 '<td><input type="text" id="cc-fuera-div-' + j + '-' + k + '-lote" value="' + escHtml(d.lote||'') + '" placeholder="Ej: L-2024" /></td>' +
                 '<td><select id="cc-fuera-div-' + j + '-' + k + '-tipofecha" style="height:32px; font-size:12px; padding:4px 6px; width:110px;"><option value="">-- Tipo --</option><option value="Troquelado"' + (d.tipoFecha === 'Troquelado' ? ' selected' : '') + '>Troquelado</option><option value="Impreso"' + (d.tipoFecha === 'Impreso' ? ' selected' : '') + '>Impreso</option></select></td>' +
                 '<td><input type="text" id="cc-fuera-div-' + j + '-' + k + '-palet" value="' + escHtml(d.palet||_paletDef) + '" placeholder="Ej: P-01" /></td>' +
+                '<td><input type="text" id="cc-fuera-div-' + j + '-' + k + '-contenedor" value="' + escHtml(d.contenedor||'') + '" placeholder="Ej: CTR-01" autocomplete="off" /></td>' +
               '</tr>';
           });
           tbodyFuera +=
-            '<tr><td colspan="8" style="padding:6px 8px 12px;">' +
+            '<tr><td colspan="9" style="padding:6px 8px 12px;">' +
               '<button type="button" class="btn btn-sm" onclick="agregarDivisionFuera(' + j + ')" style="font-size:11px;padding:4px 8px;"><i class="ti ti-plus"></i> Agregar otra parte</button>' +
             '</td></tr>';
         }
@@ -3783,7 +3786,7 @@ function abrirPanelCompletarControl() {
           '<table class="completar-table">' +
             '<thead><tr>' +
               '<th>Código</th><th>Descripción</th><th style="text-align:center;">Cant.</th>' +
-              '<th>Venc. (MM/AAAA)</th><th>Lote</th><th>Tipo Fecha</th><th>Palet</th><th></th>' +
+              '<th>Venc. (MM/AAAA)</th><th>Lote</th><th>Tipo Fecha</th><th>Palet</th><th>Contenedor</th><th></th>' +
             '</tr></thead>' +
             '<tbody>' + tbodyFuera + '</tbody>' +
           '</table>' +
@@ -3869,7 +3872,8 @@ function toggleDividirFuera(j) {
     mes:  x.fechaLote ? x.fechaLote.split('-')[1] : '',
     anio: x.fechaLote ? x.fechaLote.split('-')[0] : '',
     lote: x.lote  || '',
-    palet: x.palet || ''
+    palet: x.palet || '',
+    contenedor: x.contenedor || ''
   }];
   abrirPanelCompletarControl();
 }
@@ -4038,6 +4042,8 @@ function _commitCompletarControlValues() {
         if (anioEl) d.anio = anioEl.value.trim();
         if (loteEl) d.lote = loteEl.value.trim();
         if (paletEl)d.palet= paletEl.value.trim();
+        var contEl = document.getElementById('cc-fuera-div-' + j + '-' + k + '-contenedor');
+        if (contEl) d.contenedor = contEl.value.trim();
       });
       return;
     }
@@ -4053,6 +4059,8 @@ function _commitCompletarControlValues() {
     }
     if (loteEl)  x.lote  = loteEl.value.trim();
     if (paletEl) x.palet = paletEl.value.trim();
+    var contEl = document.getElementById('cc-fuera-contenedor-' + j);
+    if (contEl) x.contenedor = contEl.value.trim();
   });
 }
 
@@ -4897,6 +4905,7 @@ async function quitarItemAgregado(ocId, cod) {
     fechaLote: linea.fechaLote || '',
     lote: linea.lote || '',
     tipoFecha: linea.tipoFecha || '',
+    contenedor: linea.contenedor || '',
     operario: linea.operario || '',
     ultimaVez: ''
   });
@@ -5004,6 +5013,7 @@ async function confirmarAgregarItemFueraOC() {
           lote: d.lote || '',
           tipoFecha: d.tipoFecha || x.tipoFecha || '',
           palet: d.palet || x.palet || '',
+          contenedor: d.contenedor || x.contenedor || '',
           agregadaEnEscaneo: true,
           horaAgregado: new Date().toLocaleString('es-AR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),
           horaEscaneoReal: x.ultimaVez ? ((oc.fecha || '') + ' ' + x.ultimaVez) : ''
@@ -5029,6 +5039,7 @@ async function confirmarAgregarItemFueraOC() {
           lote: d.lote || '',
           tipoFecha: d.tipoFecha || x.tipoFecha || '',
           palet: d.palet || x.palet || '',
+          contenedor: d.contenedor || x.contenedor || '',
           agregadaEnEscaneo: true,
           horaAgregado: new Date().toLocaleString('es-AR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),
           horaEscaneoReal: x.ultimaVez ? ((oc.fecha || '') + ' ' + x.ultimaVez) : ''
@@ -5045,6 +5056,7 @@ async function confirmarAgregarItemFueraOC() {
       cajasEscaneadas: x.cajasEscaneadas, unidadesSueltas: x.unidadesSueltas,
       unidadesControladas: x.unidadesTotal,
       fechaLote: x.fechaLote || '', lote: x.lote || '', tipoFecha: x.tipoFecha || '',
+      contenedor: x.contenedor || '',
       agregadaEnEscaneo: true,
       horaAgregado: new Date().toLocaleString('es-AR', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}),
       horaEscaneoReal: x.ultimaVez ? ((oc.fecha || '') + ' ' + x.ultimaVez) : ''
@@ -5059,7 +5071,8 @@ async function confirmarAgregarItemFueraOC() {
     var u = parseInt(l.unidadesControladas || l.cantUnidades, 10) || 0;
     var pf = String(l.fechaLote || '').split('-');
     return { cajas: Math.ceil(u / (parseInt(l.cantCaja, 10) || 1)), unidades: u, cantReal: u,
-             lote: l.lote || '', mes: pf[1] || '', anio: pf[0] || '', tipoFecha: l.tipoFecha || '', palet: l.palet || '' };
+             lote: l.lote || '', mes: pf[1] || '', anio: pf[0] || '', tipoFecha: l.tipoFecha || '', palet: l.palet || '',
+             contenedor: l.contenedor || '' };
   };
   var _uDiv = function(d) { return parseInt(d.unidades, 10) || parseInt(d.cantReal, 10) || 0; };
   var _totalNuevo = lineasNuevas.reduce(function(s, l){ return s + (parseInt(l.unidadesControladas || l.cantUnidades, 10) || 0); }, 0);
@@ -5111,7 +5124,7 @@ async function confirmarAgregarItemFueraOC() {
           return { cod: _lineaExist.cod, desc: _lineaExist.desc, categoria: _lineaExist.categoria, un: _lineaExist.un,
                    unidadesControladas: _uDiv(d), lote: d.lote,
                    fechaLote: (d.mes && d.anio) ? (d.anio + '-' + String(d.mes).padStart(2,'0')) : (_lineaExist.fechaLote || ''),
-                   tipoFecha: d.tipoFecha || _lineaExist.tipoFecha };
+                   tipoFecha: d.tipoFecha || _lineaExist.tipoFecha, contenedor: d.contenedor || '' };
         })
       : lineasNuevas;
     var filasPalet = _paraHist.map(function(nl) {
@@ -5126,7 +5139,7 @@ async function confirmarAgregarItemFueraOC() {
         fecha:        nl.fechaLote || '—',
         lote:         nl.lote || '—',
         palet:        oc.palet || '—',
-        contenedor:   oc.contenedor || '—',
+        contenedor:   nl.contenedor || oc.contenedor || '—',
         ubicacion:    oc.ubicacion || '—',
         observacion:  oc.obs || '',
         controlPalet:     fechaHoy,
@@ -5936,7 +5949,7 @@ async function _guardarEnHistorialPalets(oc, escaneadoPor) {
               marca: proveedor,
               marcaReal: ((db||[]).find(function(a){ return String(a.cod).trim()===String(linea.cod).trim(); })||{}).marca || '—',
               palet: palet,
-              contenedor: contenedor,
+              contenedor: d.contenedor || contenedor,
               lote: lote,
               fecha: fecha,
               cant: 0,
@@ -5977,7 +5990,7 @@ async function _guardarEnHistorialPalets(oc, escaneadoPor) {
           marca: proveedor,
           marcaReal: ((db||[]).find(function(a){ return String(a.cod).trim()===String(linea.cod).trim(); })||{}).marca || '—',
           palet: palet,
-          contenedor: contenedor,
+          contenedor: linea.contenedor || contenedor,
           lote: loteOperario,
           fecha: vencimientoOperario,
           cant: 0,
@@ -7123,6 +7136,13 @@ function _tipoFechaHist(v) {
   if (s === 'impreso') return 'Impreso';
   return '';
 }
+// 04/12: contenedor propio de una fila de HISTORIAL DE PALETS (col J). Solo si
+// difiere del de la O.C.; si es igual o vacío queda '' y se usa el de la O.C.
+function _contenedorPropioHist(v, oc) {
+  var c = String(v == null ? '' : v).trim();
+  var cOC = String((oc && oc.contenedor) || '—').trim();
+  return (c && !/^[-–—\s]+$/.test(c) && c !== cOC) ? c : '';
+}
 function _normFechaHist(v) {
   var s = String(v == null ? '' : v).trim();
   var m = s.match(/^(\d{4})-(\d{2})/);
@@ -7240,7 +7260,7 @@ async function _cargarStockFrescoPalet(ocId) {
           var cant = parseInt(row[4],10)||0;
           var fechaRaw = String(row[6]||'').trim();
           var pf = fechaRaw.split('-');
-          return { cajas: Math.ceil(cant/upCaja), unidades: cant, lote: String(row[7]||'').trim(), mes: pf[1]||'', anio: pf[0]||'', cantReal: cant, tipoFecha: _tipoFechaHist(row[15]) };
+          return { cajas: Math.ceil(cant/upCaja), unidades: cant, lote: String(row[7]||'').trim(), mes: pf[1]||'', anio: pf[0]||'', cantReal: cant, tipoFecha: _tipoFechaHist(row[15]), contenedor: _contenedorPropioHist(row[9], oc) };
         }).filter(function(d){ return d.cantReal > 0; });
       }
          var primerRow = grupo.rows[0];
@@ -7468,7 +7488,7 @@ async function abrirModalReposicion(ocId) {
               var cant = parseInt(row[4],10)||0;
               var fechaRaw = String(row[6]||'').trim(); // YYYY-MM
               var pf = fechaRaw.split('-');
-              return { cajas: Math.ceil(cant/upCaja), unidades: cant, lote: String(row[7]||'').trim(), mes: pf[1]||'', anio: pf[0]||'', cantReal: cant, tipoFecha: _tipoFechaHist(row[15]) };
+              return { cajas: Math.ceil(cant/upCaja), unidades: cant, lote: String(row[7]||'').trim(), mes: pf[1]||'', anio: pf[0]||'', cantReal: cant, tipoFecha: _tipoFechaHist(row[15]), contenedor: _contenedorPropioHist(row[9], oc) };
             }).filter(function(d){ return d.cantReal > 0; });
           }
           var primerRow = grupo.rows[0];
@@ -8479,7 +8499,7 @@ async function _actualizarHistorialPaletsDesdeEdicion(oc) {
           cant:      div.cantReal    || 0,
           un: 'UND', fecha: fecha,
           lote:      div.lote        || '—',
-          palet: palet, contenedor: contenedor,
+          palet: palet, contenedor: div.contenedor || contenedor,
           ubicacion: ubicacion, observacion: l.obs || '',
           controlPalet: ctrlPalet, controlUbicacion: ctrlUbi,
           operario: operario
@@ -8497,7 +8517,7 @@ async function _actualizarHistorialPaletsDesdeEdicion(oc) {
         cant:      l.unidadesControladas || 0,
         un: 'UND', fecha: fecha,
         lote:      l.lote          || '—',
-        palet: palet, contenedor: contenedor,
+        palet: palet, contenedor: l.contenedor || contenedor,
         ubicacion: ubicacion, observacion: l.obs || '',
         controlPalet: ctrlPalet, controlUbicacion: ctrlUbi,
         operario: operario
@@ -8758,7 +8778,7 @@ function guardarClasificacion() {
             marcaReal: artDb.marca || '—',
             cant: div.cantReal || 0, un: 'UND',
             fecha: fecha, lote: div.lote || '—',
-            palet: ocObj.palet || '—', contenedor: ocObj.contenedor || '—',
+            palet: ocObj.palet || '—', contenedor: div.contenedor || ocObj.contenedor || '—',
             ubicacion: ocObj.ubicacion || '—', observacion: ocObj.obs || '',
             controlPalet: _fechaHoyEdit, controlUbicacion: _fechaHoyEdit,
             operario: ocObj.responsable || '—'
@@ -8774,7 +8794,7 @@ function guardarClasificacion() {
           marcaReal: artDb.marca || '—',
           cant: l.unidadesControladas || 0, un: 'UND',
           fecha: fechaL, lote: l.lote || '—',
-          palet: ocObj.palet || '—', contenedor: ocObj.contenedor || '—',
+          palet: ocObj.palet || '—', contenedor: l.contenedor || ocObj.contenedor || '—',
           ubicacion: ocObj.ubicacion || '—', observacion: ocObj.obs || '',
           controlPalet: _fechaHoyEdit, controlUbicacion: _fechaHoyEdit,
           operario: ocObj.responsable || '—'
