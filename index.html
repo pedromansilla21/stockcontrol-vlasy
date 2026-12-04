@@ -3675,7 +3675,7 @@ function abrirPanelCompletarControl() {
               '<span style="margin:0 3px; color:var(--c-text3);">/</span>' +
               '<input type="number" id="cc-div-' + i + '-' + j + '-anio" min="2020" max="2040" placeholder="AAAA" value="' + (d.anio || '') + '" style="width:64px; text-align:center; padding:5px 4px;" />' +
             '</td>' +
-            '<td><input type="text" id="cc-div-' + i + '-' + j + '-lote" value="' + escHtml(d.lote || '') + '" placeholder="Ej: L-2024" style="min-width:90px;" /></td>' +
+            '<td><input type="text" id="cc-div-' + i + '-' + j + '-lote" value="' + escHtml(d.lote || '') + '" placeholder="Ej: L-2024" autocomplete="off" style="min-width:90px;" /></td>' +
             '<td><select id="cc-div-' + i + '-' + j + '-tipofecha" style="height:32px; font-size:12px; padding:4px 6px; width:110px;"><option value="">-- Tipo --</option><option value="Troquelado"' + (d.tipoFecha === 'Troquelado' ? ' selected' : '') + '>Troquelado</option><option value="Impreso"' + (d.tipoFecha === 'Impreso' ? ' selected' : '') + '>Impreso</option></select></td>' +
             '<td><input type="text" id="cc-div-' + i + '-' + j + '-palet" value="' + escHtml(d.palet || _paletDef) + '" placeholder="Ej: P-01" /></td>' +
             '<td><input type="text" id="cc-div-' + i + '-' + j + '-contenedor" value="' + escHtml(d.contenedor || '') + '" placeholder="Ej: CTR-01" /></td>' +
@@ -3766,7 +3766,7 @@ function abrirPanelCompletarControl() {
                   '<span style="margin:0 3px;color:var(--c-text3);">/</span>' +
                   '<input type="number" id="cc-fuera-div-' + j + '-' + k + '-anio" min="2020" max="2040" placeholder="AAAA" value="' + (d.anio||'') + '" style="width:64px;text-align:center;padding:5px 4px;" />' +
                 '</td>' +
-                '<td><input type="text" id="cc-fuera-div-' + j + '-' + k + '-lote" value="' + escHtml(d.lote||'') + '" placeholder="Ej: L-2024" /></td>' +
+                '<td><input type="text" id="cc-fuera-div-' + j + '-' + k + '-lote" value="' + escHtml(d.lote||'') + '" placeholder="Ej: L-2024" autocomplete="off" /></td>' +
                 '<td><select id="cc-fuera-div-' + j + '-' + k + '-tipofecha" style="height:32px; font-size:12px; padding:4px 6px; width:110px;"><option value="">-- Tipo --</option><option value="Troquelado"' + (d.tipoFecha === 'Troquelado' ? ' selected' : '') + '>Troquelado</option><option value="Impreso"' + (d.tipoFecha === 'Impreso' ? ' selected' : '') + '>Impreso</option></select></td>' +
                 '<td><input type="text" id="cc-fuera-div-' + j + '-' + k + '-palet" value="' + escHtml(d.palet||_paletDef) + '" placeholder="Ej: P-01" /></td>' +
                 '<td><input type="text" id="cc-fuera-div-' + j + '-' + k + '-contenedor" value="' + escHtml(d.contenedor||'') + '" placeholder="Ej: CTR-01" autocomplete="off" /></td>' +
@@ -3866,7 +3866,42 @@ function limpiarFiltroCompletarControl() {
 // Activa el modo "dividido" para una línea — le crea una primera parte
 // vacía y la muestra desglosada en vez de un solo lote/fecha/palet.
 
+// 04/12 (P228 101-6.73): partes de una misma línea con el MISMO lote + fecha +
+// palet = división falsa (quedaban 3 × 18 L11234 en vez de 72/18/12 con 3 lotes).
+// Devuelve los mensajes de error (vacío = OK). Lote sin espacios y sin
+// mayúsculas; partes sin lote o con 0 u. no cuentan; distinto palet = válido.
+// uFn(d) = unidades de la parte; paletDef = palet si la parte no tiene.
+function _partesRepetidasDivision(divisiones, nombre, uFn, paletDef) {
+  var errores = [];
+  if (!divisiones || divisiones.length < 2) return errores;
+  var nl = function(v) { return String(v == null ? '' : v).replace(/\s+/g, '').toUpperCase(); };
+  var grupos = {}, orden = [];
+  divisiones.forEach(function(d, j) {
+    if (!d) return;
+    if (!((uFn ? uFn(d) : (parseInt(d.unidades, 10) || 0)) > 0)) return;
+    var lote = nl(d.lote);
+    if (!lote || /^[-–—]+$/.test(lote)) return;
+    var mes = parseInt(d.mes, 10) || 0, anio = parseInt(d.anio, 10) || 0;
+    var palet = nl(d.palet) || nl(paletDef);
+    var k = lote + '|' + mes + '|' + anio + '|' + palet;
+    if (!grupos[k]) { grupos[k] = { partes: [], lote: String(d.lote).trim(), mes: mes, anio: anio }; orden.push(k); }
+    grupos[k].partes.push(j + 1);
+  });
+  var lista = function(a) { return a.length === 1 ? String(a[0]) : a.slice(0, -1).join(', ') + ' y ' + a[a.length - 1]; };
+  orden.forEach(function(k) {
+    var g = grupos[k];
+    if (g.partes.length < 2) return;
+    var fecha = (g.mes && g.anio) ? (String(g.mes).padStart(2, '0') + '/' + g.anio) : 'sin fecha';
+    var resto = g.partes.slice(1);
+    errores.push('• ' + nombre + ': las partes ' + lista(g.partes) + ' tienen el mismo lote y fecha (' + g.lote + ' · ' + fecha + '). ' +
+      'Si es el mismo lote no hace falta dividir; si son lotes distintos, corregí el lote de la' + (resto.length > 1 ? 's partes ' : ' parte ') + lista(resto) + '.');
+  });
+  return errores;
+}
+
 // ── Dividir productos fuera de OC ────────────────────────────────────────
+// 04/12: la parte 1 hereda todo del producto; las partes nuevas (Agregar otra
+// parte) arrancan con lote, fecha, tipo y unidades VACÍOS.
 function toggleDividirFuera(j) {
   _commitCompletarControlValues();
   var x = itemsFueraOC[j];
@@ -3876,6 +3911,7 @@ function toggleDividirFuera(j) {
     mes:  x.fechaLote ? x.fechaLote.split('-')[1] : '',
     anio: x.fechaLote ? x.fechaLote.split('-')[0] : '',
     lote: x.lote  || '',
+    tipoFecha: x.tipoFecha || '',
     palet: x.palet || '',
     contenedor: x.contenedor || ''
   }];
@@ -3927,10 +3963,9 @@ function agregarDivisionFuera(j) {
   _commitCompletarControlValues();
   var x = itemsFueraOC[j];
   if (!x || !x.divisiones) return;
-  // Calcular unidades restantes para sugerirlas en la nueva parte
-  var totalAsignado = x.divisiones.reduce(function(s, d){ return s + (parseInt(d.unidades,10)||0); }, 0);
-  var restantes = Math.max(0, (x.unidadesTotal || 0) - totalAsignado);
-  x.divisiones.push({ unidades: restantes, mes: '', anio: '', lote: '', palet: '' });
+  // 04/12: parte nueva vacía (antes sugería las unidades restantes). Palet y
+  // contenedor sí se heredan: es el mismo palet físico.
+  x.divisiones.push({ unidades: '', mes: '', anio: '', lote: '', tipoFecha: '', palet: x.palet || '', contenedor: x.contenedor || '' });
   abrirPanelCompletarControl();
 }
 
@@ -3946,22 +3981,26 @@ function toggleDividirLinea(i) {
   _commitCompletarControlValues(); // no perder lo ya tipeado en otras líneas
   var r = remito[i];
   if (!r) return;
+  // 04/12: la parte 1 hereda todo de la línea (también tipo de fecha y contenedor)
   r.divisiones = [{
     unidades: r.unidadesControladas || '',
     mes:   r.fechaLote ? r.fechaLote.split('-')[1] : '',
     anio:  r.fechaLote ? r.fechaLote.split('-')[0] : '',
     lote:  r.lote  || '',
-    palet: r.palet || ''
+    tipoFecha: r.tipoFecha || '',
+    palet: r.palet || '',
+    contenedor: r.contenedor || ''
   }];
   abrirPanelCompletarControl();
 }
 
 // Agrega una parte vacía más a una línea ya dividida.
+// 04/12: lote, fecha, tipo y unidades VACÍOS; palet y contenedor de la línea.
 function agregarDivisionLinea(i) {
   _commitCompletarControlValues();
   var r = remito[i];
   if (!r || !r.divisiones) return;
-  r.divisiones.push({ unidades: '', mes: '', anio: '', lote: '', palet: '' });
+  r.divisiones.push({ unidades: '', mes: '', anio: '', lote: '', tipoFecha: '', palet: r.palet || '', contenedor: r.contenedor || '' });
   abrirPanelCompletarControl();
 }
 
@@ -4176,6 +4215,8 @@ async function finalizarControl() {
                       if (!d.lote || /^[-\u2013\u2014\s]+$/.test(String(d.lote))) errores.push('• ' + desc + ' — Parte ' + (j+1) + ': falta el lote.');
           if (!d.tipoFecha)      errores.push('• ' + desc + ' — Parte ' + (j+1) + ': falta el tipo de fecha (Troquelado/Impreso).');
         });
+        // 04/12: partes con el mismo lote + fecha + palet (P228 101-6.73)
+        errores = errores.concat(_partesRepetidasDivision(r.divisiones, String(r.cod || desc).trim(), null, r.palet || _paletDefCompletar()));
       } else {
                 if (!r.fechaLote || /^[-\u2013\u2014\s]+$/.test(String(r.fechaLote))) errores.push('• ' + desc + ': falta la fecha.');
                 if (!r.lote || /^[-\u2013\u2014\s]+$/.test(String(r.lote))) errores.push('• ' + desc + ': falta el lote.');
@@ -4202,6 +4243,8 @@ async function finalizarControl() {
           if (!d.lote || /^[-–—\s]+$/.test(String(d.lote))) errores.push('• ' + descF + ' — Parte ' + (j+1) + ': falta el lote.');
           if (!d.tipoFecha) errores.push('• ' + descF + ' — Parte ' + (j+1) + ': falta el tipo de fecha (Troquelado/Impreso).');
         });
+        // 04/12: partes con el mismo lote + fecha + palet
+        errores = errores.concat(_partesRepetidasDivision(x.divisiones, String(x.cod || x.desc || '').trim() + ' (fuera de O.C.)', null, x.palet || _paletDefCompletar()));
       } else {
         if (!x.fechaLote || /^[-–—\s]+$/.test(String(x.fechaLote))) errores.push('• ' + descF + ': falta la fecha.');
         if (!x.lote || /^[-–—\s]+$/.test(String(x.lote))) errores.push('• ' + descF + ': falta el lote.');
@@ -4976,6 +5019,14 @@ async function confirmarAgregarItemFueraOC() {
   idx = _idxFueraC93(oc, idx, _refC93); // 30/11 fix C93
   var x = (oc.itemsFueraOC || [])[idx];
   if (!x) { cerrarModalAgregarFueraOC(); showToast('Ese producto ya no está fuera de O.C. (la O.C. se actualizó)'); return; } // 30/11 fix C93
+  // 04/12: no agregar partes con el mismo lote + fecha + palet (irían como filas falsas a HISTORIAL)
+  var _upRep = parseInt(x.cantCaja || 1, 10) || 1;
+  var _repAgr = _partesRepetidasDivision(x.divisiones, String(x.cod || x.desc || '').trim() + ' (fuera de O.C.)',
+    function(d){ return (parseInt(d.unidades, 10) || 0) || ((parseInt(d.cajas, 10) || 0) * _upRep); }, x.palet || oc.palet);
+  if (_repAgr.length > 0) {
+    alert('No se puede agregar:\n\n' + _repAgr.join('\n') + '\n\nHay que corregir el lote antes de agregarlo (avisá al administrativo).');
+    return;
+  }
 
   // Salvaguarda: confirmar el estado actual de la O.C. antes de tocar nada
   var lineasAntes = oc.lineas ? oc.lineas.length : 0;
@@ -8754,6 +8805,25 @@ function guardarClasificacion() {
     itemsFueraOC: itemsFueraOCConservado,
     savedAt: new Date().toISOString()
   });
+
+  // 04/12: en un palet, no reescribir en HISTORIAL artículos con 2+ partes del
+  // mismo lote + fecha (todas las filas llevan el palet de la O.C.). Solo los
+  // artículos que se van a reescribir; Editar no cambia lotes → corregir antes.
+  if (clasOcIdEditar && ocObj.esPalet) {
+    var _codsCambChk = _codsCambiadosEdicion(ocObj);
+    var _repEdit = [];
+    (ocObj.lineas || []).forEach(function(l) {
+      if (!(l.divisiones && l.divisiones.length > 1)) return;
+      if (_codsCambChk && !_codsCambChk[String(l.cod)]) return;
+      var _divsChk = l.divisiones.map(function(d){ return Object.assign({}, d, { palet: '' }); });
+      _repEdit = _repEdit.concat(_partesRepetidasDivision(_divsChk, String(l.cod || l.desc || '').trim(),
+        function(d){ return parseInt(d.cantReal, 10) || 0; }, ocObj.palet));
+    });
+    if (_repEdit.length > 0) {
+      alert('No se puede guardar:\n\n' + _repEdit.join('\n') + '\n\nEn Editar no se cambia el lote: corregilo primero en HISTORIAL DE PALETS.');
+      return;
+    }
+  }
 
   ordenes.unshift(ocObj);
   saveOrdenes(ordenes);
