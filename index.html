@@ -4574,6 +4574,15 @@ document.addEventListener('DOMContentLoaded', function() {
         acSelect(acCurrentResults[idx].cod, acCurrentResults[idx].desc);
       }
     });
+    // 10/12: el que se marca con el mouse queda elegido para Enter
+    acDd.addEventListener('mouseover', function(e) {
+      var item = e.target.closest('.ac-item');
+      if (!item) return;
+      var idx = parseInt(item.getAttribute('data-idx'));
+      if (isNaN(idx) || idx === acSelectedIndex) return;
+      acSelectedIndex = idx;
+      acDd.querySelectorAll('.ac-item').forEach(function(it, i){ it.classList.toggle('selected', i === acSelectedIndex); });
+    });
   }
 
   var inp = document.getElementById('scan-input');
@@ -10730,9 +10739,10 @@ function acOnKeydown(e) {
     acSelectedIndex = Math.max(acSelectedIndex - 1, 0);
     acHighlight(items);
   } else if (e.key === 'Enter') {
-    if (acSelectedIndex >= 0 && items[acSelectedIndex]) {
-      items[acSelectedIndex].dispatchEvent(new MouseEvent('mousedown'));
-    }
+    // 10/12 (Pedro): Enter elige el artículo marcado (antes el mousedown falso no llegaba al dropdown)
+    e.preventDefault();
+    var _acIt = acCurrentResults[acSelectedIndex];
+    if (acSelectedIndex >= 0 && items[acSelectedIndex] && _acIt) acSelect(_acIt.cod, _acIt.desc);
   } else if (e.key === 'Escape') {
     dd.classList.remove('open');
   }
