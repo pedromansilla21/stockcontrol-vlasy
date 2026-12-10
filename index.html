@@ -7605,6 +7605,7 @@ async function abrirModalReposicion(ocId) {
   '<table id="palet-table-' + repUid + '" style="width:100%; border-collapse:collapse; font-size:13px;">' +
     '<thead><tr>' +
     '<th style="width:32px; text-align:center; padding:6px 4px;"><input type="checkbox" title="Seleccionar todos" onchange="toggleTodosChk(\'' + repUid + '\', this.checked)" /></th>' +
+    '<th style="text-align:left; padding:6px 8px; color:var(--c-text3); font-weight:600; white-space:nowrap;">Código</th>' +
     '<th style="text-align:left; padding:6px 8px; color:var(--c-text3); font-weight:600;">Artículo</th>' +
     '<th style="text-align:center; padding:6px 8px; color:var(--c-text3); font-weight:600;">Stock actual</th>' +
     '<th style="text-align:center; padding:6px 8px; color:var(--c-text3); font-weight:600;">U. a retirar</th>' +
@@ -7617,14 +7618,15 @@ async function abrirModalReposicion(ocId) {
     var upCajaM = parseInt(linea.unidadesPorCaja || linea.cantCaja || 1, 10);
     if (isNaN(upCajaM)||upCajaM<1) upCajaM = 1;
     if (linea.divisiones && linea.divisiones.length > 0) {
-      html += '<tr style="border-top:1px solid var(--c-border);"><td colspan="4" style="padding:8px 8px 4px; font-weight:600; color:var(--c-text1);">' + escHtml(linea.desc||linea.cod||'—') + '</td></tr>';
+      html += '<tr style="border-top:1px solid var(--c-border);"><td></td><td style="padding:8px 8px 4px; font-weight:700; color:var(--c-text1); white-space:nowrap; font-family:monospace;">' + escHtml(linea.cod||'—') + '</td><td colspan="3" style="padding:8px 8px 4px; font-weight:600; color:var(--c-text1);">' + escHtml(linea.desc||linea.cod||'—') + '</td></tr>';
       linea.divisiones.forEach(function(div, j) {
         var divCant = div.cantReal || (parseInt(div.cajas,10)||0)*upCajaM;
         if (divCant === 0) return;
         var chkKey = i+'-'+j;
         var presel = haySeleccion && seleccionados.has(chkKey);
-        html += '<tr class="palet-row" data-desc="' + escHtml((linea.desc||linea.cod||'').toLowerCase()) + '" style="border-top:1px solid rgba(255,255,255,0.05);">' +
+        html += '<tr class="palet-row" data-desc="' + escHtml(((linea.cod||'')+' '+(linea.desc||'')).toLowerCase()) + '" style="border-top:1px solid rgba(255,255,255,0.05);">' +
           '<td style="text-align:center; padding:6px 4px; width:32px;"><input type="checkbox" class="palet-chk-' + repUid + '" data-key="' + chkKey + '"' + (presel?' checked':'') + ' /></td>' +
+          '<td></td>' +
           '<td style="padding:6px 8px 6px 20px; color:var(--c-text2); font-size:12px;">Lote ' + escHtml(div.lote||'—') + ' &nbsp;·&nbsp; ' + escHtml((div.mes||'—')+'/'+(div.anio||'—')) + '</td>' +
           '<td style="text-align:center; padding:6px 8px; color:var(--c-text2);">' + divCant + ' u.</td>' +
           '<td style="text-align:center; padding:6px 8px;"><input type="number" id="rep-cant-'+i+'-'+j+'" min="0" max="'+divCant+'" value="'+(presel?divCant:0)+'" style="width:80px; text-align:center; padding:4px 8px; background:var(--c-surface2); border:1px solid '+(presel?'var(--c-green)':'var(--c-border)')+'; border-radius:6px; color:var(--c-text1);" /></td>' +
@@ -7634,8 +7636,9 @@ async function abrirModalReposicion(ocId) {
       var chkKey = String(i);
       var presel = haySeleccion && seleccionados.has(chkKey);
       var cantMostrar = linea.cantUnidades || 0;
-      html += '<tr class="palet-row" data-desc="' + escHtml((linea.desc||linea.cod||'').toLowerCase()) + '" style="border-top:1px solid var(--c-border);">' +
+      html += '<tr class="palet-row" data-desc="' + escHtml(((linea.cod||'')+' '+(linea.desc||'')).toLowerCase()) + '" style="border-top:1px solid var(--c-border);">' +
         '<td style="text-align:center; padding:8px 4px; width:32px;"><input type="checkbox" class="palet-chk-'+repUid+'" data-key="'+chkKey+'"'+(presel?' checked':'')+' /></td>' +
+        '<td style="padding:8px; font-weight:700; white-space:nowrap; font-family:monospace;">' + escHtml(linea.cod||'—') + '</td>' +
         '<td style="padding:8px;">' + escHtml(linea.desc||linea.cod||'—') + '</td>' +
         '<td style="text-align:center; padding:8px; color:var(--c-text2);">' + cantMostrar + ' u.</td>' +
         '<td style="text-align:center; padding:8px;"><input type="number" id="rep-cant-'+i+'" min="0" max="'+cantMostrar+'" value="'+(presel?cantMostrar:0)+'" style="width:80px; text-align:center; padding:4px 8px; background:var(--c-surface2); border:1px solid '+(presel?'var(--c-green)':'var(--c-border)')+'; border-radius:6px; color:var(--c-text1);" /></td>' +
