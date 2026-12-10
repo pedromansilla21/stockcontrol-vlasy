@@ -6908,6 +6908,8 @@ function _estadoVisibleOC(oc) {
   if (e !== 'finalizado') return e;
   if (_fueraPendientes(oc).length > 0) return 'finalizado_escaneo';
   // 19/11 (Pedro): finalizada con líneas que no dan lo pedido (En progreso N/M) también es Controlada
+  // 09/12 (Pedro): NO para palets — las REP le bajan unidades y quedaban en Controlada para siempre
+  if (oc.esPalet === true) return e;
   if (oc.lineas && oc.lineas.length > 0 && getEstadoOC(oc) !== 'completo') return 'finalizado_escaneo';
   return e;
 }
