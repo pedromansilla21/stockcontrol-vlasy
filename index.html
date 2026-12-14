@@ -7452,9 +7452,12 @@ function mostrarConfirmEnvioEscaneo(oc) {
       (operarios.length > 0
         ? '<div style="margin-bottom:20px;">' +
             '<label style="font-size:11px;color:var(--c-text3);text-transform:uppercase;letter-spacing:.06em;display:block;margin-bottom:6px;">Asignar a operario</label>' +
-            '<select id="select-operario-envio" style="width:100%;padding:8px 10px;border-radius:var(--radius-sm);border:1.5px solid var(--c-accent);background:#1a3a5c;color:#fff;font-size:13px;font-weight:500;">' +
+            '<select id="select-operario-envio" onchange="this.style.borderColor=\'var(--c-accent)\';var m=document.getElementById(\'msg-operario-envio\');if(m)m.style.display=\'none\';" style="width:100%;padding:8px 10px;border-radius:var(--radius-sm);border:1.5px solid var(--c-accent);background:#1a3a5c;color:#fff;font-size:13px;font-weight:500;">' +
+              // 14/12 (error 12): sin operario elegido de entrada, para no mandarla al primero de la lista sin darse cuenta
+              '<option value="" selected>— Elegí el operario —</option>' +
               optsOperario +
             '</select>' +
+            '<div id="msg-operario-envio" style="display:none;margin-top:8px;padding:8px 10px;border-radius:var(--radius-sm);background:rgba(239,68,68,0.15);border:1px solid #EF4444;color:#EF4444;font-size:13px;font-weight:700;">⚠ Elegí a qué operario se la mandás</div>' +
           '</div>'
         : '<div style="margin-bottom:20px;padding:10px;background:rgba(245,158,11,0.1);border-radius:var(--radius-sm);border:1px solid var(--c-amber);font-size:12px;color:var(--c-amber);">⚠ No hay operarios con fila de alerta asignada en USUARIOS (col D).</div>'
       ) +
@@ -7467,7 +7470,13 @@ function mostrarConfirmEnvioEscaneo(oc) {
   var btnConfirm = document.getElementById('btn-confirm-envio');
   if (btnConfirm) btnConfirm.addEventListener('click', function(){
     var sel = document.getElementById('select-operario-envio');
-    var filaAlerta = sel ? parseInt(sel.value, 10) : 1;
+    var filaAlerta = sel ? parseInt(sel.value, 10) : NaN;
+    if (!(filaAlerta > 0)) {
+      if (sel) { sel.style.borderColor = '#EF4444'; sel.focus(); }
+      var mOp = document.getElementById('msg-operario-envio');
+      if (mOp) mOp.style.display = '';
+      return;
+    }
     _verificarYEnviar(oc.id, filaAlerta);
   });
 }
