@@ -2698,7 +2698,9 @@ async function bpLoad() {
           vencida:    vencida,
           porVencer:  porVencer
         };
-      });
+      })
+      // 16/12 (Pedro): los lotes que quedaron en 0 (REP sacó todo) no se muestran; la fila sigue en la hoja
+      .filter(function(x) { return x.cant !== 0; });
 
     _bpCargado = true;
     bpRenderizarFiltrosMarca();
