@@ -2388,7 +2388,7 @@ function switchPanel(name) {
     var inp = document.getElementById('input-escaneado-por');
     if (inp && !inp.value && CURRENT_USER) inp.value = CURRENT_USER.name;
   }
-  document.getElementById('nav-' + name).classList.add('active');
+  var _navEl = document.getElementById('nav-' + name); if (_navEl) _navEl.classList.add('active'); // 17/12: panel sin botón en el menú tiraba error
   if (name === 'scanner') {
     setTimeout(function(){ document.getElementById('scan-input').focus(); }, 80);
   }
@@ -7794,6 +7794,7 @@ async function enviarReposicion() {
         lineaRep.cajasEsperadas          = Math.ceil(cant / upCaja);
         lineaRep.cajasEscaneadas         = 0;
         lineaRep.unidadesControladas     = 0;
+        lineaRep.unidadesSueltas         = 0; // 17/12: no arrastrar sueltas del palet (REP mostraba 13/12)
         lineaRep.unidadesPorCaja     = upCaja;
         lineaRep.cantCaja            = upCaja;
         // Guardar lote/fecha de esta división específica
@@ -7819,6 +7820,7 @@ async function enviarReposicion() {
       lineaRep.cajasEsperadas          = Math.ceil(cant / upCaja);
       lineaRep.cajasEscaneadas         = 0;
       lineaRep.unidadesControladas     = 0;
+        lineaRep.unidadesSueltas         = 0; // 17/12: no arrastrar sueltas del palet (REP mostraba 13/12)
       lineaRep.unidadesPorCaja     = upCaja;
       lineaRep.cantCaja            = upCaja;
       lineaRep.lote                = linea.lote     || '—';
