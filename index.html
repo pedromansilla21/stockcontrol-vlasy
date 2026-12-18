@@ -6283,7 +6283,7 @@ async function syncOrdenes() {
     // Formato nuevo: una fila por O.C. (columna A = id, columna B = datos).
     // Se lee A:D de una vez (la D = ids eliminados, ver más abajo): antes eran
     // dos lecturas por sync y cada una es una ejecución del GAS.
-    var rows = await sheetsRead('ORDENES!A2:D5000');
+    var rows = await sheetsRead('ORDENES!A2:D') /* 18/12: sin techo (antes A2:D5000; el GAS recorta filas vacías del final) */;
     var _foto = {};
     rows.forEach(function(r){ if (r && r[0] && r[1]) _foto[r[0]] = String(r[1]); });
     _ordenesEnHoja = _foto;
@@ -6585,7 +6585,7 @@ async function mostrarPanelReposiciones(btn) {
   // Lee LOG DESCUENTOS (una sola lectura por clic). Solo reposiciones:
   // no muestra las OC eliminadas (VACIADO / NO VACIADO) ni las cargas de palet.
   try {
-    var rows = await sheetsRead("'LOG DESCUENTOS'!A2:K5000");
+    var rows = await sheetsRead("'LOG DESCUENTOS'!A2:K") /* 18/12: sin techo */;
     var grupos = {}, orden = [];
     (rows || []).forEach(function(r) {
       var oc  = String(r[1] || '').trim();
@@ -8208,7 +8208,7 @@ async function _marcarOCEliminadaEnNube(ocId) {
 // se busca la primera fila vacía y se escribe con PUT (sheetsWrite), que
 // solo toca esa celda puntual.
 async function _appendIdEliminadoEnColumnaD(ocId) {
-  var col = await sheetsRead('ORDENES!D2:D5000');
+  var col = await sheetsRead('ORDENES!D2:D') /* 18/12: sin techo */;
    var existentes = col.map(function(r){ return r[0]; });
   if (existentes.indexOf(ocId) >= 0) return;
   var fila = col.length + 2; // primera fila libre (col[] arranca en D2)
