@@ -3234,7 +3234,7 @@ function _parsearCodigoRack(codigo) {
   var cod   = partes.slice(0, partes.length - 2).join('-');
   if (!tipo || !rack || !cod) return null;
   // tipo debe contener PICKING o REPOSICION
-  if (tipo.indexOf('PICKING') === -1 && tipo.indexOf('REPOSICION') === -1) return null;
+  if (tipo.indexOf('PICKING') === -1 && tipo.indexOf('REPOSICION') === -1 && tipo.indexOf('RESERVA') === -1) return null; // 21/12: RESERVA = REPOSICION
   var tipoLimpio = tipo.indexOf('PICKING') > -1 ? 'PICKING' : 'REPOSICION';
   return { cod: cod, rack: rack, tipo: tipoLimpio };
 }
@@ -3362,7 +3362,7 @@ function mostrarPanelConfirmacionRack(ocObj) {
       // Extraer tipo del último segmento (confiable)
       var partesTipo = codigo.trim().split('-');
       var tipoRaw = partesTipo[partesTipo.length - 1].toUpperCase();
-      var tipoLimpio = tipoRaw.indexOf('PICKING') > -1 ? 'PICKING' : tipoRaw.indexOf('REPOSICION') > -1 ? 'REPOSICION' : null;
+      var tipoLimpio = tipoRaw.indexOf('PICKING') > -1 ? 'PICKING' : (tipoRaw.indexOf('REPOSICION') > -1 || tipoRaw.indexOf('RESERVA') > -1) ? 'REPOSICION' : null; // 21/12: RESERVA
       if (!tipoLimpio) {
         showToast('⚠ Código de rack no reconocido. Escaneá el código de la posición.');
         return;
