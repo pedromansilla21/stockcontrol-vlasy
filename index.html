@@ -4919,6 +4919,23 @@ async function guardarUbicacion(ocId) {
   var valEl = document.getElementById('ubi-val-' + ocId);
   if (valEl) valEl.textContent = nuevaUbi || '—';
   cancelarUbicacion(ocId);
+  // 22/12 (regla Pedro: los datos del palet salen de HISTORIAL DE PALETS): en un palet, la ubicación
+  // nueva se escribe también en TODAS sus filas de HISTORIAL DE PALETS (antes solo cambiaba la O.C.).
+  var _paletUbi = String(ordenes[ocIdx].palet || '').trim();
+  if (_paletUbi && _paletUbi !== '—') {
+    showToast('Guardando ubicación del palet ' + _paletUbi + '…');
+    fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ accion: 'ubicarPalet', palet: _paletUbi, ubicacion: nuevaUbi, ocId: ocId, usuario: (CURRENT_USER && CURRENT_USER.name) || '' }) })
+      .then(function(res) { return res.json(); })
+      .then(function(j) {
+        if (!j || !j.ok) throw new Error((j && j.error) || 'el GAS no respondió bien');
+        delete _paletStockData[ocId]; delete _paletStockCargado[ocId];
+        showToast('✅ Ubicación del palet ' + _paletUbi + ' guardada (' + ((j.data && j.data.filas) || 0) + ' filas del historial)');
+      })
+      .catch(function(err) {
+        alert('⚠ La O.C. quedó con la ubicación nueva, pero NO se pudo cambiar en HISTORIAL DE PALETS (' + err.message + ').\n\nVolvé a guardar la ubicación con el lápiz.');
+      });
+    return;
+  }
   showToast('Ubicación guardada');
 }
 
