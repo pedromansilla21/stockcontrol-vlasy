@@ -3087,9 +3087,10 @@ function renderTablaControl() {
     var uEsp = _uEspBase(r);
     var diff   = uCtrl - uEsp;          // diferencia en unidades
     var completo = uCtrl > 0 && diff === 0;
-    var sobra    = diff > 0;
+    var agreg    = _uAgregadas(r);      // 28/12: verde solo si se agrega a un contenedor que ya tenía
+    var sobra    = diff > 0 && !agreg;
     var pct      = uEsp > 0 ? Math.min(100, Math.round(uCtrl / uEsp * 100)) : 0;
-    var trCls    = completo ? 'tr-completo' : sobra ? 'tr-sobra' : uCtrl > 0 ? 'tr-progreso' : '';
+    var trCls    = completo ? 'tr-completo' : sobra ? 'tr-sobra' : agreg ? 'tr-completo' : uCtrl > 0 ? 'tr-progreso' : '';
     var badge    = getBadge(r);
 
     // ── Contador de unidades ──
@@ -3107,6 +3108,13 @@ function renderTablaControl() {
             uCtrl + '<span style="font-size:12px; opacity:.7;">/' + uEsp + ' u.</span>' +
           '</div>' +
           '<div style="font-size:10px; color:var(--c-red); font-weight:600; background:var(--c-red-bg); border-radius:4px; padding:1px 5px;">\u26a0 SOBRAN ' + diff + ' u.</div>' +
+          scanDetalleHTML +
+        '</div>';
+    } else if (agreg) {
+      contadorHTML =
+        '<div style="display:flex; flex-direction:column; align-items:center; gap:2px;">' +
+          '<div style="font-size:20px; font-weight:800; color:var(--c-green); line-height:1;">' + uCtrl + '<span style="font-size:12px; opacity:.7;"> u.</span></div>' +
+          '<div style="font-size:10px; color:var(--c-green); font-weight:600; background:var(--c-green-bg); border-radius:4px; padding:1px 5px;">había ' + (uCtrl - agreg) + ' + ' + agreg + '</div>' +
           scanDetalleHTML +
         '</div>';
     } else if (completo) {
@@ -3133,7 +3141,7 @@ function renderTablaControl() {
     }
 
     // ── Barra de progreso ──
-    var barColor = completo ? 'var(--c-green)' : sobra ? 'var(--c-red)' : 'var(--c-blue)';
+    var barColor = (completo || agreg) ? 'var(--c-green)' : sobra ? 'var(--c-red)' : 'var(--c-blue)';
     var barWidth = sobra ? 100 : pct;
     var progressHTML =
       '<div class="progress-bar-wrap" style="height:10px;">' +
@@ -3157,7 +3165,7 @@ function renderTablaControl() {
             ? '<div style="display:flex; align-items:center; gap:5px;"><span style="color:var(--c-red); font-size:18px;"><i class="ti ti-alert-triangle-filled"></i></span><span class="mono" style="font-size:11px;">' + r.cod + '</span></div>'
             : '<span class="mono">' + r.cod + '</span>') +
       '</td>' +
-      '<td style="font-weight:' + (completo?'600':'400') + '; color:' + (completo?'var(--c-green)':sobra?'var(--c-red)':'inherit') + ';">' + r.desc + (r.agregadaEnEscaneo ? ' <span style="font-size:9px; font-weight:700; color:var(--c-blue); background:rgba(91,191,214,0.12); border-radius:3px; padding:1px 5px; margin-left:4px;">+ AGREGADA</span>' : '') + '</td>' +
+      '<td style="font-weight:' + (completo?'600':'400') + '; color:' + (completo||agreg?'var(--c-green)':sobra?'var(--c-red)':'inherit') + ';">' + r.desc + (r.agregadaEnEscaneo ? ' <span style="font-size:9px; font-weight:700; color:var(--c-blue); background:rgba(91,191,214,0.12); border-radius:3px; padding:1px 5px; margin-left:4px;">+ AGREGADA</span>' : '') + '</td>' +
       '<td style="text-align:center; font-weight:500; color:var(--c-text2);">' + r.cantUnidades + ' u.</td>' +
       '<td style="text-align:center;">' + contadorHTML + '</td>' +
       '<td>' + progressHTML + '</td>' +
@@ -3671,7 +3679,7 @@ function abrirPanelCompletarControl() {
           '<tr>' +
             '<td></td>' +
             '<td style="padding-left:20px; font-size:11px; color:var(--c-text3);">Parte ' + (j+1) + ':</td>' +
-            '<td style="text-align:center;"><input type="number" id="cc-div-' + i + '-' + j + '-cajas" min="0" placeholder="Unidades" value="' + (d.unidades || d.cajas || '') + '" style="width:68px; text-align:center; padding:5px 4px;" /></td>' +
+            '<td style="text-align:center;"><input type="number" id="cc-div-' + i + '-' + j + '-cajas" min="0" placeholder="Unidades" value="' + ((d.unidades != null && d.unidades !== '') ? d.unidades : (d.cajas || '')) + '" style="width:68px; text-align:center; padding:5px 4px;" /></td>' +
             '<td style="white-space:nowrap;">' +
               '<input type="number" id="cc-div-' + i + '-' + j + '-mes" min="1" max="12" placeholder="MM" value="' + (d.mes || '') + '" style="width:52px; text-align:center; padding:5px 4px;" />' +
               '<span style="margin:0 3px; color:var(--c-text3);">/</span>' +
@@ -4181,6 +4189,7 @@ async function finalizarControl() {
   var errores = [];
   var _esRepFin = remitoDatos.esReposicion || String(remitoDatos.nro || '').indexOf('REP-') === 0;
   remito.forEach(function(r) {
+    if (_vaciaSinUsar(r)) return; // 28/12: artículo en 0 que no se cargó: no pide lote ni fecha
     var desc = r.desc || r.cod;
     // Reposición: tiene que dar exacto lo pedido, ni más ni menos
     if (_esRepFin && (r.unidadesControladas || 0) !== _uEspBase(r)) {
@@ -4259,6 +4268,52 @@ async function finalizarControl() {
     alert('No se puede finalizar. Revisá los siguientes campos:\n\n' + errores.join('\n'));
        clearTimeout(window._finTimer); window._busy_finalizarControl = false; return;
   }
+  // 28/12 (Pedro): palet que volvió a escaneo → se guarda LO QUE HAY DE VERDAD EN LA HOJA + LO ESCANEADO, sin preguntar nada.
+  // Se relee siempre (1 lectura): si repusieron mientras se escaneaba, el total de la pantalla revivía ese stock.
+  if (!_esRepFin && remitoDatos.yaCargado) {
+    var _datosAg = remitoDatos, _hojaAg = null, _rowsAg = null;
+    try { _rowsAg = await sheetsRead("'HISTORIAL DE PALETS'!A:T"); _hojaAg = _histPorLote(_rowsAg, _datosAg.palet, _datosAg.ocId, _datosAg); } catch (eAg) { _hojaAg = null; }
+    if (remitoDatos !== _datosAg || !_hojaAg) {
+      clearTimeout(window._finTimer); window._busy_finalizarControl = false;
+      if (remitoDatos === _datosAg) alert('⛔ NO SE PUDO LEER EL STOCK\n\nNo se guardó nada y no se perdió lo escaneado.\nRevisá la conexión y tocá Finalizar de nuevo.');
+      return;
+    }
+    var _huboAj = false, _noAj = [];
+    // Carga anterior que todavía no llegó a la hoja (recién finalizada): no hay con qué comparar, vale la O.C.
+    var _sinHoja = remitoDatos.sinHoja && !_tieneFilasHist(_rowsAg, remitoDatos.palet, remitoDatos.ocId, remito);
+    if (!_sinHoja) Object.keys(remitoDatos.yaCargado).forEach(function(c) {
+      var res = _ajustarALaHoja(c, _hojaAg[c]);
+      if (res === 'ok') _huboAj = true; else if (res === 'no') _noAj.push(c);
+    });
+    if (_huboAj) { renderTablaControl(); updateMetrics(); if (_tablaCompletarEsDeEstaOC()) abrirPanelCompletarControl(); window._busy_finalizarControl = true; } // updateMetrics suelta el freno del doble toque
+    if (_noAj.length) {
+      clearTimeout(window._finTimer); window._busy_finalizarControl = false;
+      alert('⛔ CAMBIÓ EL STOCK DEL PALET\n\nMientras escaneabas se movió stock de ' + _noAj.join(', ') + ' y no coincide con los lotes de la pantalla.\n\nNo se guardó nada. Devolvé la tarea y empezala de nuevo.');
+      return;
+    }
+    window._agregarFin = { id: remitoDatos.ocId, base: {} };
+    // Artículo que estaba en 0 y le cargaron stock mientras se escaneaba otro: se guarda lo que dice la hoja (antes lo pisaba con 0)
+    var _yaPuesto = {};
+    remitoDatos.lineasRetiradas = (remitoDatos.lineasRetiradas || []).map(function(l) {
+      var c = String(l.cod || '').trim(), g = _hojaAg[c];
+      if (!g || c in remitoDatos.yaCargado || _yaPuesto[c]) return l;
+      _yaPuesto[c] = true;
+      window._agregarFin.base[c] = g.total;
+      return _lineaConHoja(Object.assign({}, l), g, [l], 0);
+    });
+    Object.keys(remitoDatos.yaCargado).forEach(function(c) {
+      var ls = remito.filter(function(r) { return String(r.cod || '').trim() === c; });
+      if (!ls.length) return;
+      if (!_sinHoja) window._agregarFin.base[c] = remitoDatos.yaCargado[c]; // siempre: se acaba de leer de la hoja
+      if (ls.reduce(function(s, r) { return s + (r.unidadesControladas || 0); }, 0) <= remitoDatos.yaCargado[c]) return;
+      // Lo agregado pasa a ser lo esperado: la O.C. queda "Completo", no "Sobran"
+      ls.forEach(function(r) {
+        if (!((r.unidadesControladas || 0) > _uEspBase(r))) return;
+        r.cantUnidades = r.cantUnidadesAlEscaneo = r.unidadesControladas;
+        r.cajasEsperadas = Math.ceil(r.unidadesControladas / (parseInt(r.cantCaja || r.unidadesPorCaja || 1, 10) || 1));
+      });
+    });
+  }
   // ── Fin validaciones ─────────────────────────────────────────────────────
 
   var completas   = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 && (r.unidadesControladas || 0) === _uEspBase(r); });
@@ -4267,7 +4322,7 @@ var incompletas = remito.filter(function(r){ return (r.unidadesControladas || 0)
   // 19/11 (regla de Pedro): con productos fuera de O.C. sin confirmar no es "completo";
   // la tarjeta la muestra en "Controlada" hasta que el supervisor haga Agregar o Quitar.
   var _fueraPendFin = _esRepFin ? [] : (itemsFueraOC || []).filter(function(x){ return (x.unidadesTotal || 0) > 0; });
-  var todoCompleto = completas.length === remito.length && _fueraPendFin.length === 0;
+  var todoCompleto = completas.length === remito.filter(function(r){ return !_vaciaSinUsar(r); }).length && _fueraPendFin.length === 0;
 
   // Guardar en O.C.
   var nro = remitoDatos.nro || '(sin número)';
@@ -4319,7 +4374,7 @@ var incompletas = remito.filter(function(r){ return (r.unidadesControladas || 0)
     paletOriginalId: remitoDatos.paletOriginalId || null,
     enviadoPor:      remitoDatos.enviadoPor || '',
     ubicacion:       remitoDatos.ubicacion || (document.getElementById('rem-ubicacion') ? document.getElementById('rem-ubicacion').value.trim() : '—') || '—',
-    lineas:          JSON.parse(JSON.stringify(remito)),
+    lineas:          JSON.parse(JSON.stringify(_cerrarVacias(remito).concat(remitoDatos.lineasRetiradas || []))), // 28/12: + los artículos en 0 que no se mostraron
     // El detalle de escaneos (registro) ya no viaja en esta celda — se
     // sincronizó aparte a la hoja "ESCANEOS" (ver arriba).
     itemsFueraOC: JSON.parse(JSON.stringify(itemsFueraOC)),
@@ -4503,6 +4558,7 @@ function getBadge(r) {
   if (uCtrl === 0) return { cls: 'badge-neutral', txt: 'Pendiente' };
   if (diff  === 0) return { cls: 'badge-ok',      txt: '\u2713 Completo' };
   if (diff   < 0)  return { cls: 'badge-warn',    txt: 'Faltan '  + Math.abs(diff) + ' u.' };
+  if (_uAgregadas(r) > 0) return { cls: 'badge-ok', txt: '+' + _uAgregadas(r) + ' agregadas' };
   return             { cls: 'badge-err',      txt: 'Sobran ' + diff + ' u.' };
 }
 
@@ -4511,8 +4567,8 @@ function updateMetrics() {
   if (window.MULTITAREA_ON && typeof _mtUI === 'function') { try { _mtUI(); } catch (eMt) {} }
   /* === MULTITAREA FIN === */
   var lineas = remito.length;
- var ok   = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 && (r.unidadesControladas || 0) === _uEspBase(r); }).length;
-var diff = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 && (r.unidadesControladas || 0) !== _uEspBase(r); }).length;
+ var ok   = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 && ((r.unidadesControladas || 0) === _uEspBase(r) || _uAgregadas(r) > 0); }).length;
+var diff = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 && (r.unidadesControladas || 0) !== _uEspBase(r) && !_uAgregadas(r); }).length;
   var totalCajas = registro.length;
   document.getElementById('m-lineas').textContent    = lineas;
   document.getElementById('m-escaneos').textContent  = totalCajas;
@@ -4534,6 +4590,7 @@ var diff = remito.filter(function(r){ return (r.unidadesControladas || 0) > 0 &&
       _cloudSyncTimer = null;
       var id = remitoDatos.ocId;
       if (!id || !remito || remito.length === 0) return;
+      if (remitoDatos.yaCargado) return; // 28/12: palet que ya tenía stock: lo que está a medias no va a la O.C. (queda en la sesión de la tablet)
       var ordenes = loadOrdenes();
       var idx = ordenes.findIndex(function(o){ return o.id === id; });
       if (idx >= 0 && ordenes[idx].estadoManual !== 'finalizado') {
@@ -4679,6 +4736,10 @@ function processScan() {
   if (window._lectorEscaneoReciente) window._lectorEscaneoReciente();
 
   var al = document.getElementById('alert-scan');
+  if (window._leyendoPalet || window._busy_finalizarControl) { // 28/12: lo escaneado ahora se perdía o entraba sin controlar
+    showAlert(al, 'err', '⛔ Esperá: ' + (window._leyendoPalet ? 'se está cargando el palet' : 'se está finalizando') + '. Ese escaneo NO se contó.');
+    flashBar('err'); return;
+  }
   var flash = document.getElementById('scan-flash');
 
   var art = db.find(function(a){ return a.cbCaja === String(raw).trim() || a.cbSuelto === String(raw).trim() || a.cod === String(raw).trim(); });
@@ -4698,6 +4759,15 @@ function processScan() {
   // Buscar primero línea con ese cod que no esté completa; si todas completas, overflow a la primera
   var linea = remito.find(function(r){ return String(r.cod).trim() === artCodNorm && (r.unidadesControladas||0) < (r.cantUnidades||0); });
   if (!linea) linea = remito.find(function(r){ return String(r.cod).trim() === artCodNorm; });
+  // 28/12: artículo que el palet tenía y se terminó → vuelve como línea nueva, sin el lote viejo (no es "fuera de O.C.")
+  if (!linea && remitoDatos.yaCargado && remitoDatos.lineasRetiradas) {
+    var _iRet = remitoDatos.lineasRetiradas.findIndex(function(r){ return String(r.cod).trim() === artCodNorm; });
+    if (_iRet >= 0) {
+      linea = _lineaParaCargar(remitoDatos.lineasRetiradas.splice(_iRet, 1)[0]);
+      remito.push(linea);
+      if (typeof remitoDatos.yaCargado[artCodNorm] !== 'number') remitoDatos.yaCargado[artCodNorm] = 0;
+    }
+  }
   // debug: loguear si no encuentra
   // 01/12 bloque C (de BETA): en REP no se acepta código no pedido, ni de más, ni una caja que se pase (P61, P179).
   // Se corta ANTES de registrar: lo rechazado no queda en el registro ni en ESCANEOS.
@@ -4827,6 +4897,10 @@ function processScan() {
   } else if (diff2 < 0) {
     msg  = '\ud83d\udce6 ' + art.desc + ' \u2014 ' + uCtrl2 + '/' + uEsp2 + ' u.' + cajasRef + ' \u00b7 Faltan ' + Math.abs(diff2) + ' u.';
     tipo = 'info';
+  } else if (_uAgregadas(linea) > 0) { // 28/12: agrega a un contenedor que ya tenía
+    diff2 = 0;
+    msg  = '\u2713 ' + art.desc + ' \u2014 +' + _uAgregadas(linea) + ' agregadas (' + uCtrl2 + ' u.)' + cajasRef;
+    tipo = 'ok';
   } else {
     msg  = '\u26a0 ' + art.desc + ' \u2014 Sobran ' + diff2 + ' u. (' + uCtrl2 + '/' + uEsp2 + ' u.)' + cajasRef;
     tipo = 'err';
@@ -6014,8 +6088,9 @@ async function _guardarEnHistorialPalets(oc, escaneadoPor) {
           var cajasDOM = (cajasEl && cajasEl.value) ? parseInt(cajasEl.value, 10) : 0;
           var upCaja = linea.unidadesPorCaja || linea.cantCaja || 1;
           // Prioridad: d.unidades (nuevo). Fallback: d.cajas * upCaja (datos viejos)
-          var unidades = (parseInt(d.unidades, 10) || 0) || cajasDOM ||
-                         ((parseInt(d.cajas, 10) || 0) * upCaja);
+          // 28/12: una parte puesta en 0 es 0 (antes tomaba las cajas viejas y el lote revivía)
+          var unidades = (d.unidades != null && d.unidades !== '') ? (parseInt(d.unidades, 10) || 0) : (cajasDOM ||
+                         ((parseInt(d.cajas, 10) || 0) * upCaja));
           var lote = d.lote || (loteEl && loteEl.value.trim()) || '—';
           var fecha = '—';
           var mes = d.mes || (mesEl && mesEl.value ? mesEl.value : '');
@@ -6093,18 +6168,17 @@ async function _guardarEnHistorialPalets(oc, escaneadoPor) {
     // Enviar filas al GAS
     var filas = Object.values(filasAgrupadas);
     filas.forEach(function(f){ f.ocId = oc.id || ''; }); // 24/11: col T ID PALET
+    // 24/12 AGREGAR: cuánto había de ese artículo antes de sumar (el GAS lo compara con la hoja)
+    if (window._agregarFin && window._agregarFin.id === oc.id) {
+      var _agB = window._agregarFin.base;
+      filas.forEach(function(f){ var c = String(f.cod).trim(); if (typeof _agB[c] === 'number') f.agregarBase = _agB[c]; });
+      window._agregarFin = null;
+    }
     // Pendiente persistido ANTES de enviar: solo se borra cuando la lectura
     // confirma que el palet quedó en el historial (el no-cors no avisa errores)
     if (filas.length > 0) _savePendingPalet(oc.id, palet, filas);
-    fetch(GAS_URL, {
-      method: 'POST',
-      mode: 'no-cors',
-      body: JSON.stringify({
-        accion: 'guardarHistorialPalets',
-        filas: filas
-      })
-    }).catch(function(){ /* queda pendiente, se reintenta al próximo login */ });
-    if (filas.length > 0) _verificarHistorialPalet(filas).then(function(ok){
+    var _envioHist = _enviarHistPalet(filas); // 28/12: se lee la respuesta para saber si entró
+    if (filas.length > 0) _verificarHistorialPalet(filas, 0, _envioHist).then(function(ok){
       if (ok) _clearPendingPalet(oc.id);
     }).catch(function(){});
   } catch(e) { console.error('Error en _guardarEnHistorialPalets:', e); }
@@ -6137,7 +6211,7 @@ async function _checkAndRetryPendingPalets() {
   for (var i = 0; i < lista.length; i++) {
     var p = lista[i];
     var ok = false;
-    try { ok = await _verificarHistorialPalet(p.filas, 2); } catch(e) {}
+    try { ok = await _verificarHistorialPalet(p.filas, 2, Promise.resolve('duda')); } catch(e) {}
     if (ok) { _clearPendingPalet(p.ocId); continue; }
     var actual = _leerPendingPalet();
     var item = actual.find(function(x){ return x.ocId === p.ocId; });
@@ -6744,6 +6818,194 @@ function filtrarOC(filtro, btn) {
 // Devuelve la cantidad esperada "base" para comparar con lo escaneado.
 // Usa cantUnidadesAlEscaneo si existe (fijado al escanear), así las
 // reposiciones posteriores no alteran el estado del palet en el reporte.
+// 28/12 (Pedro): unidades que se están AGREGANDO a un contenedor/palet que ya tenía stock. 0 = no es ese caso
+// (reposiciones y primeras cargas: 0, ahí lo que sobra sigue en rojo).
+function _uAgregadas(r) {
+  if (!remitoDatos || !remitoDatos.yaCargado || remitoDatos.esReposicion || String(remitoDatos.nro || '').indexOf('REP-') === 0) return 0;
+  var c = String(r.cod || '').trim(), ya = remitoDatos.yaCargado[c] || 0, u = r.unidadesControladas || 0;
+  if (!(ya > 0 || r.vaciaHist) || u <= _uEspBase(r)) return 0;
+  var unaSola = remito.filter(function(x) { return String(x.cod || '').trim() === c; }).length === 1;
+  return Math.max(0, u - (unaSola ? ya : _uEspBase(r)));
+}
+// ── 28/12 (Pedro): PALET QUE VUELVE A ESCANEO → el stock sale de HISTORIAL DE PALETS, no de la copia de ORDENES ──
+// (la O.C. vieja traía artículos que ya no estaban y al finalizar los revivía). Solo palets/contenedores; las O.C. no cambian.
+function _nlEsc(v) { return _normLoteHist(String(v == null ? '' : v).trim().toUpperCase()); }
+// Stock > 0 del palet en la hoja (al guardar se reemplaza palet + artículo entero, así que se cuenta todo): { cod: { desc, total, lotes: [{lote, fecha, tipoFecha, contenedor, u}] } }
+function _histPorLote(rows, palet, ocId, oc) {
+  var out = {};
+  (rows || []).forEach(function(r) {
+    if (!r || String(r[8] || '').trim() !== String(palet || '').trim()) return;
+    var c = String(r[0] || '').trim(), n = parseInt(r[4], 10) || 0;
+    if (!c || n <= 0) return;
+    var g = out[c] || (out[c] = { desc: r[1] || '', categoria: r[2] || '', total: 0, lotes: [] });
+    var lote = String(r[7] == null ? '' : r[7]).trim(), fecha = _normFechaHist(r[6]);
+    if (/^[-–—\s]*$/.test(lote)) lote = '';
+    if (!/^\d{4}-\d{2}$/.test(fecha)) fecha = '';
+    var x = g.lotes.find(function(y) { return _nlEsc(y.lote) === _nlEsc(lote) && y.fecha === fecha; });
+    if (!x) { x = { lote: lote, fecha: fecha, tipoFecha: _tipoFechaHist(r[15]), contenedor: _contenedorPropioHist(r[9], oc), u: 0 }; g.lotes.push(x); }
+    x.u += n; g.total += n;
+    if (String(r[19] || '').trim() === String(ocId || '').trim()) g.propia = true;
+  });
+  return out;
+}
+function _lineaEnCero(l) {
+  var n = JSON.parse(JSON.stringify(l));
+  n.unidadesControladas = 0; n.cantUnidades = 0; n.cantUnidadesAlEscaneo = 0; n.cajasEscaneadas = 0; n.cajasEsperadas = 0; n.unidadesSueltas = 0;
+  (n.divisiones || []).forEach(function(d) { d.unidades = 0; d.cantReal = 0; d.cajas = 0; });
+  return n;
+}
+// Artículo sin stock que vuelve a cargarse: sin el lote ni la fecha viejos (se guardan aparte por si al final no se escanea)
+function _lineaParaCargar(l) {
+  var n = _lineaEnCero(l);
+  n.vaciaHist = { lote: n.lote || '', fechaLote: n.fechaLote || '', tipoFecha: n.tipoFecha || '', mes: n.mes || '', anio: n.anio || '', divisiones: n.divisiones || [] };
+  n.lote = ''; n.fechaLote = ''; n.tipoFecha = ''; n.mes = ''; n.anio = ''; n.divisiones = [];
+  return n;
+}
+function _vaciaSinUsar(l) { return !!(l.vaciaHist && !((l.unidadesControladas || 0) > 0)); }
+function _cerrarVacias(lineas) {
+  return lineas.map(function(l) {
+    if (!l.vaciaHist) return l;
+    var n = _vaciaSinUsar(l) ? Object.assign({}, l, l.vaciaHist) : Object.assign({}, l);
+    delete n.vaciaHist;
+    return n;
+  });
+}
+// Suma por lote, con el lote TAL COMO ESTÁ en la hoja (para comparar después contra la misma hoja)
+function _sumaLotes(g) {
+  var o = {};
+  ((g && g.lotes) || []).forEach(function(x) { var k = _nlEsc(x.lote); o[k] = (o[k] || 0) + x.u; });
+  return o;
+}
+// Arma la línea del artículo con lo que hay en la hoja. refsDe = líneas de la O.C. para completar lo que la hoja no tenga
+function _lineaConHoja(l, g, refsDe, falta) {
+  var refs = [];
+  refsDe.forEach(function(x) {
+    if (x.divisiones && x.divisiones.length) x.divisiones.forEach(function(d) { refs.push({ lote: d.lote, fecha: d.mes && d.anio ? d.anio + '-' + String(d.mes).padStart(2, '0') : '', tipoFecha: d.tipoFecha, contenedor: d.contenedor }); });
+    else refs.push({ lote: x.lote, fecha: x.fechaLote, tipoFecha: x.tipoFecha, contenedor: x.contenedor });
+  });
+  var lotes = g.lotes.map(function(x) {
+    var r = refs.find(function(y) { return _nlEsc(y.lote) === _nlEsc(x.lote); }) || (g.lotes.length === 1 && !x.lote ? refs[0] : null) || {};
+    return { u: x.u, lote: x.lote || r.lote || '', fecha: x.fecha || r.fecha || '', tipoFecha: x.tipoFecha || r.tipoFecha || '', contenedor: x.contenedor || r.contenedor || '' };
+  });
+  var k = parseInt(l.cantCaja, 10) || 1, p = lotes[0], pf = String(p.fecha).split('-');
+  l.unidadesControladas = g.total;
+  l.cantUnidades = l.cantUnidadesAlEscaneo = Math.max(0, g.total + falta);
+  l.cajasEsperadas = Math.ceil(l.cantUnidades / k);
+  l.lote = p.lote; l.fechaLote = p.fecha; l.anio = pf[0] || ''; l.mes = pf[1] || ''; l.tipoFecha = p.tipoFecha;
+  if (lotes.length === 1 && p.contenedor) l.contenedor = p.contenedor;
+  l.divisiones = lotes.length < 2 ? [] : lotes.map(function(x) {
+    var f = String(x.fecha).split('-');
+    return { cajas: Math.ceil(x.u / k), unidades: x.u, cantReal: x.u, lote: x.lote, mes: f[1] || '', anio: f[0] || '', tipoFecha: x.tipoFecha, contenedor: x.contenedor };
+  });
+  _igualarCajas(l);
+  return l;
+}
+function _armarPaletDesdeHist(oc, rows) {
+  var hist = _histPorLote(rows, oc.palet, oc.id, oc), porCod = {}, orden = [], vis = [], ret = [], lotes = {};
+  (oc.lineas || []).forEach(function(l) { var c = String(l.cod || '').trim(); if (!porCod[c]) { porCod[c] = []; orden.push(c); } porCod[c].push(JSON.parse(JSON.stringify(l))); });
+  // Artículo que está en la hoja y no en la O.C.: se muestra solo si es de esta O.C. (col T) o si ninguna otra O.C. de este palet lo tiene
+  var otras = loadOrdenes().filter(function(o) { return o.id !== oc.id && o.esPalet && !o.esReposicion && String(o.palet || '').trim() === String(oc.palet || '').trim(); });
+  Object.keys(hist).forEach(function(c) {
+    if (porCod[c]) return;
+    if (!hist[c].propia && otras.some(function(o) { return (o.lineas || []).some(function(l) { return String(l.cod || '').trim() === c; }); })) return;
+    porCod[c] = []; orden.push(c);
+  });
+  orden.forEach(function(c) {
+    var g = hist[c], carg = porCod[c].filter(function(l) { return (l.unidadesControladas || 0) > 0 || _lineaRetiradaRep(l); });
+    var pend = porCod[c].filter(function(l) { return carg.indexOf(l) < 0; });
+    if (!g) { carg.forEach(function(l) { ret.push(_lineaEnCero(l)); }); vis = vis.concat(pend); return; }
+    // Diferencia que ya traía la O.C. (faltó o sobró): se mantiene
+    var falta = carg.reduce(function(s, l) { return s + (_lineaRetiradaRep(l) ? 0 : (l.cantUnidades || 0) - (l.unidadesControladas || 0)); }, 0);
+    if (!carg.length && pend.length) { carg = [pend.shift()]; falta = Math.max(0, (carg[0].cantUnidades || 0) - g.total); }
+    var l = carg.find(function(x) { return (x.unidadesControladas || 0) > 0; }) || carg[0];
+    if (!l) {
+      var a = (db || []).find(function(x) { return String(x.cod).trim() === c; }) || {};
+      l = { cod: c, desc: a.desc || g.desc || '—', categoria: a.categoria || g.categoria || '—', cantCaja: a.cantCaja || 1, unidadesPorCaja: a.cantCaja || 1 };
+    }
+    lotes[c] = _sumaLotes(g);
+    vis.push(_lineaConHoja(l, g, carg.map(function(x) { return Object.assign({}, x); }), falta)); vis = vis.concat(pend);
+  });
+  if (!vis.length) { // palet vacío: se muestran los artículos en 0 y sin lote, para cargarlos de nuevo
+    var vistos = {}, resto = [];
+    ret.forEach(function(l) { var c = String(l.cod || '').trim(); if (vistos[c]) resto.push(l); else { vistos[c] = true; vis.push(_lineaParaCargar(l)); } });
+    ret = resto;
+  }
+  return { visibles: vis, retiradas: ret, lotes: lotes };
+}
+// ¿La carga de esta O.C. ya está en la hoja? Fila suya (col T, aunque sea en 0) o stock de alguno de sus artículos en ese palet
+function _tieneFilasHist(rows, palet, ocId, lineas) {
+  return (rows || []).some(function(r) {
+    if (!r || String(r[8] || '').trim() !== String(palet || '').trim()) return false;
+    if (String(r[19] || '').trim() === String(ocId || '').trim()) return true;
+    return (parseInt(r[4], 10) || 0) > 0 && (lineas || []).some(function(l) { return String(l.cod || '').trim() === String(r[0] || '').trim(); });
+  });
+}
+// Artículo que una reposición dejó en 0: ya no pide nada pero le quedó el lote o la fecha
+function _lineaRetiradaRep(l) {
+  var _sinGuion = function(v) { v = String(v || '').trim(); return v && !/^[-–—\s]+$/.test(v); };
+  return (l.cantUnidades || 0) === 0 && !!(_sinGuion(l.lote) || _sinGuion(l.fechaLote) ||
+    (l.divisiones || []).some(function(d) { return _sinGuion(d.lote) || (d.mes && d.anio); }));
+}
+// Foto de lo que había al empezar: total por artículo y por lote
+function _fotoYaCargado(lineas) {
+  var ya = {}, lotes = {};
+  lineas.forEach(function(l) {
+    var c = String(l.cod || '').trim(), L = lotes[c] || (lotes[c] = {});
+    ya[c] = (ya[c] || 0) + (l.unidadesControladas || 0);
+    if (l.divisiones && l.divisiones.length) l.divisiones.forEach(function(d) { var n = parseInt(d.unidades, 10) || 0; if (n) L[_nlEsc(d.lote)] = (L[_nlEsc(d.lote)] || 0) + n; });
+    else if (l.unidadesControladas > 0) L[_nlEsc(l.lote)] = (L[_nlEsc(l.lote)] || 0) + l.unidadesControladas;
+  });
+  return { ya: ya, lotes: lotes };
+}
+// Si la hoja cambió mientras se escaneaba, mueve las unidades en la misma diferencia. '' = nada, 'ok' = ajustado, 'no' = no se pudo
+function _ajustarALaHoja(c, g) {
+  var hoy = _sumaLotes(g), yl = remitoDatos.yaLotes || {}, yaT = remitoDatos.yaCargado[c] || 0, ks = {}, suma = 0;
+  var antes = yl[c] || {}, sinDetalle = !yl[c] && yaT > 0; // sesión sin detalle por lote: se compara solo el total
+  if (sinDetalle) suma = ((g && g.total) || 0) - yaT;
+  else Object.keys(hoy).concat(Object.keys(antes)).forEach(function(k) { var d = (hoy[k] || 0) - (antes[k] || 0); if (d && !(k in ks)) { ks[k] = d; suma += d; } });
+  if (sinDetalle ? !suma : !Object.keys(ks).length) return '';
+  var ls = remito.filter(function(r) { return String(r.cod || '').trim() === c; }), plan = [];
+  if (ls.length === 1 && !(ls[0].divisiones && ls[0].divisiones.length)) {
+    // Lote que apareció en la hoja mientras se escaneaba: si es el mismo stock con el lote corregido, se toma; si es otro, no se mezcla
+    var u0 = ls[0], nuevos = sinDetalle ? [] : Object.keys(hoy).filter(function(k) { return k && !(k in antes) && k !== _nlEsc(u0.lote); });
+    if (nuevos.length) {
+      if (g.lotes.length !== 1 || Object.keys(antes).length !== 1 || !(_nlEsc(u0.lote) in antes)) return 'no';
+      var gl = g.lotes[0], gf = String(gl.fecha || '').split('-');
+      u0.lote = gl.lote;
+      if (gl.fecha) { u0.fechaLote = gl.fecha; u0.anio = gf[0]; u0.mes = gf[1]; }
+      if (gl.tipoFecha) u0.tipoFecha = gl.tipoFecha;
+    }
+    plan.push({ l: u0, d: null, n: suma });
+  } else if (sinDetalle) return 'no';
+  else for (var k in ks) {
+    var hit = null;
+    ls.forEach(function(l) {
+      if (hit) return;
+      if (l.divisiones && l.divisiones.length) l.divisiones.forEach(function(d) { if (!hit && _nlEsc(d.lote) === k) hit = { l: l, d: d, n: ks[k] }; });
+      else if (_nlEsc(l.lote) === k) hit = { l: l, d: null, n: ks[k] };
+    });
+    if (!hit) return 'no';
+    plan.push(hit);
+  }
+  if (plan.some(function(p) { return (p.d ? (parseInt(p.d.unidades, 10) || 0) : (p.l.unidadesControladas || 0)) + p.n < 0; })) return 'no';
+  plan.forEach(function(p) {
+    var l = p.l, up = parseInt(l.cantCaja, 10) || 1;
+    if (p.d) { p.d.unidades = (parseInt(p.d.unidades, 10) || 0) + p.n; p.d.cantReal = p.d.unidades; p.d.cajas = Math.ceil(p.d.unidades / up); }
+    l.unidadesControladas = (l.unidadesControladas || 0) + p.n;
+    l.cantUnidadesAlEscaneo = Math.max(0, _uEspBase(l) + p.n); l.cantUnidades = l.cantUnidadesAlEscaneo;
+    if (l.divisiones) l.divisiones = l.divisiones.filter(function(d) { return (parseInt(d.unidades, 10) || 0) > 0; });
+    _igualarCajas(l);
+  });
+  remitoDatos.yaCargado[c] = (g && g.total) || 0;
+  remitoDatos.yaLotes = remitoDatos.yaLotes || {}; remitoDatos.yaLotes[c] = hoy;
+  return 'ok';
+}
+// 28/12: cajas y sueltas iguales a las unidades. Si quedan viejas, el próximo escaneo recalcula con ellas y suma de más (P441)
+function _igualarCajas(l) {
+  var k = parseInt(l.cantCaja, 10) || 1, n = l.unidadesControladas || 0;
+  l.cajasEscaneadas = Math.floor(n / k);
+  l.unidadesSueltas = n % k;
+}
 function _uEspBase(l) {
   return typeof l.cantUnidadesAlEscaneo !== 'undefined'
     ? (l.cantUnidadesAlEscaneo || 0)
@@ -7236,11 +7498,20 @@ function _normFechaHist(v) {
   if (m) return m[2] + '-' + String(m[1]).padStart(2, '0');
   return s;
 }
-async function _verificarHistorialPalet(filasEnviadas, intento) {
+// 28/12: manda las filas y dice si entraron: 'ok' | 'rechazo' (GAS ocupado: seguro que no entró) | 'duda' (se cortó o dio otro error: no se sabe)
+function _enviarHistPalet(filas) {
+  return fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ accion: 'guardarHistorialPalets', filas: filas }) })
+    .then(function(r) { return r.json(); })
+    .then(function(d) { return d && d.ok ? 'ok' : (d && /lock ocupado/.test(String(d.error || d.msg || d.message || JSON.stringify(d))) ? 'rechazo' : 'duda'); })
+    .catch(function() { return 'duda'; });
+}
+// envio (28/12) = resultado de _enviarHistPalet. Si no entró, "menos en la hoja" NO es una reposición: es lo agregado que falta.
+async function _verificarHistorialPalet(filasEnviadas, intento, envio) {
   intento = intento || 0;
   if (!filasEnviadas || filasEnviadas.length === 0) return true;
   var esperas = [8000, 12000, 15000, 20000];
   await new Promise(function(r){ setTimeout(r, esperas[Math.min(intento, esperas.length - 1)]); });
+  var _entro = envio ? await envio : 'ok';
   var data = null;
   try { data = await sheetsRead("'HISTORIAL DE PALETS'!A:R"); } catch (e) { data = null; }
   var faltantes = {};
@@ -7248,6 +7519,9 @@ async function _verificarHistorialPalet(filasEnviadas, intento) {
   if (data) {
     var palet = String(filasEnviadas[0].palet || '').trim();
     var filasSheet = data.filter(function(r){ return String(r[8] || '').trim() === palet; });
+    var _hayEnHoja = function(c) { return filasSheet.reduce(function(s, r) { return s + (String(r[0] || '').trim() === c ? (parseInt(r[4], 10) || 0) : 0); }, 0); };
+    // Con el envío en duda, sigue faltando solo si la hoja quedó igual que antes de agregar
+    var _noEntro = function(f) { return _entro === 'rechazo' || (_entro === 'duda' && typeof f.agregarBase === 'number' && _hayEnHoja(String(f.cod).trim()) === f.agregarBase); };
     var usadas = {};
     filasEnviadas.forEach(function(f) {
       // COMPLETAR PALET es un artículo inventado: no se verifica (su fecha mal cargada, ej. "1-01", nunca coincide y daba NO CONFIRMADO falso)
@@ -7273,7 +7547,7 @@ async function _verificarHistorialPalet(filasEnviadas, intento) {
         }
         idx = i; break;
       }
-      if (idx < 0 && idxBaja >= 0) { usadas[idxBaja] = true; return; }
+      if (idx < 0 && idxBaja >= 0 && !_noEntro(f)) { usadas[idxBaja] = true; return; }
       if (idx >= 0) { usadas[idx] = true; }
       else { faltantes[String(f.cod).trim()] = 'cant ' + (f.cant || 0) + ', lote ' + (f.lote || '—'); hayFaltantes = true; }
     });
@@ -7283,7 +7557,7 @@ async function _verificarHistorialPalet(filasEnviadas, intento) {
   // YA tiene stock en este palet en la hoja, NO se reenvía (otra PC lo cargó o corrigió después
   // y el reenvío lo pisaría). Solo se reenvía si el código no está en el palet o está todo en 0.
   var noReenviar = {};
-  if (data && intento >= 2) {
+  if (data && intento >= 2 && _entro !== 'rechazo') {
     filasSheet.forEach(function(r){
       var c = String(r[0] || '').trim();
       if (faltantes[c] && !noReenviar[c] && (parseInt(r[4], 10) || 0) > 0) { noReenviar[c] = true; faltantes[c] += ', en la hoja hay otro dato: NO se reenvió'; }
@@ -7299,13 +7573,10 @@ async function _verificarHistorialPalet(filasEnviadas, intento) {
   if (data) {
     // Reenviar TODAS las filas de cada código con problema (el GAS borra y reescribe por palet + código)
     console.log('[verif historial] reenviando códigos', Object.keys(faltantes), 'intento', intento);
-    fetch(GAS_URL, {
-      method: 'POST',
-      mode: 'no-cors',
-      body: JSON.stringify({ accion: 'guardarHistorialPalets', filas: reenviar })
-    });
+    // Si no se sabe si entró, va SIN agregarBase: así el GAS aplica el candado y no revive algo repuesto en el medio
+    envio = _enviarHistPalet(_entro === 'rechazo' ? reenviar : reenviar.map(function(f) { var x = Object.assign({}, f); delete x.agregarBase; return x; }));
   }
-  return _verificarHistorialPalet(filasEnviadas, intento + 1);
+  return _verificarHistorialPalet(filasEnviadas, intento + 1, envio);
 }
 async function _cargarStockFrescoPalet(ocId) {
   try {
@@ -8081,6 +8352,26 @@ async function _ejecutarEnvioEscaneo(ocId, filaAlerta, enviadoPor /* === MULTITA
     return;
   }
 
+  // 28/12 (Pedro): palet que ya tenía carga → leer su stock real (1 lectura por tarea abierta). Sin conexión sigue con la
+  // copia de la O.C. y al finalizar se vuelve a comparar con la hoja (ahí sí es obligatorio poder leerla).
+  var _esPalEsc = !!oc.esPalet && !oc.esReposicion && String(oc.nro || '').indexOf('REP-') !== 0, _armado = null;
+  var _turnoEsc = window._turnoEscaneo = (window._turnoEscaneo || 0) + 1, _sinHojaEsc = false, _primeraEsc = false; // toda apertura cuenta: la última gana
+  window._leyendoPalet = false;
+  if (_esPalEsc && (oc.lineas || []).some(function(l) { return (l.unidadesControladas || 0) > 0 || _lineaRetiradaRep(l); })) {
+    window._leyendoPalet = true; // mientras tanto no se aceptan escaneos
+    showToast('Leyendo el stock del palet...');
+    try {
+      var _rowsEsc = await sheetsRead("'HISTORIAL DE PALETS'!A:T");
+      // Finalizada hace menos de 24 h y sin ninguna fila en la hoja = todavía no se guardó: vale la O.C. (si no, abría en 0 y se perdía)
+      _sinHojaEsc = !_tieneFilasHist(_rowsEsc, oc.palet, oc.id, oc.lineas) && !!oc.finalizadoAt && (Date.now() - Date.parse(oc.finalizadoAt)) < 86400000;
+      // Nunca se finalizó y no tiene stock en la hoja = primera carga a medias (cada 60 s se sube lo escaneado): sigue como siempre
+      var _hEsc = _histPorLote(_rowsEsc, oc.palet, oc.id, oc);
+      _primeraEsc = !oc.finalizadoAt && typeof oc.finalizadaDefinitivamente === 'undefined' && !(oc.lineas || []).some(function(l) { return _hEsc[String(l.cod || '').trim()]; });
+      if (!_sinHojaEsc && !_primeraEsc) _armado = _armarPaletDesdeHist(oc, _rowsEsc);
+    } catch (eEsc) { _armado = null; }
+    if (_turnoEsc !== window._turnoEscaneo) return; // abrió otra tarea mientras leía
+    window._leyendoPalet = false;
+  }
   // Si es operario (o sin rol): carga la OC en el escaneo local
   // Reiniciar el contador de "escaneos ya sincronizados a la nube" cada vez
   // que se carga una O.C. DISTINTA — si no se reinicia, el contador sigue
@@ -8100,10 +8391,22 @@ async function _ejecutarEnvioEscaneo(ocId, filaAlerta, enviadoPor /* === MULTITA
     fechaInicioEscaneo: new Date().toLocaleDateString('es-AR', {day:'2-digit', month:'2-digit', year:'numeric'})
   };
    remito        = JSON.parse(JSON.stringify(oc.lineas));
-  registro      = JSON.parse(JSON.stringify(oc.registro || []));
+  if (_esPalEsc && !_primeraEsc) {
+    if (_armado) { remito = _armado.visibles; remitoDatos.lineasRetiradas = _armado.retiradas; }
+    // Lo que el palet ya tenía, para saber al finalizar cuánto se agregó
+    var _foto = _fotoYaCargado(remito);
+    if (_armado || Object.keys(_foto.ya).some(function(c) { return _foto.ya[c] > 0; })) {
+      remito.forEach(_igualarCajas);
+      remitoDatos.yaCargado = _foto.ya; remitoDatos.yaLotes = Object.assign(_foto.lotes, _armado ? _armado.lotes : {});
+    }
+    if (_sinHojaEsc) remitoDatos.sinHoja = true;
+  }  registro      = JSON.parse(JSON.stringify(oc.registro || []));
   itemsFueraOC  = JSON.parse(JSON.stringify(oc.itemsFueraOC || []));
   var elAlertScan = document.getElementById('alert-scan');
   if (elAlertScan) { elAlertScan.innerHTML = ''; elAlertScan.className = 'alert'; }
+  // 28/12: los casilleros de Completar control de la tarea anterior no valen para esta (aunque sea el mismo palet)
+  var _tcVieja = document.getElementById('tabla-completar-control');
+  if (_tcVieja) delete _tcVieja.dataset.oc;
 
   document.getElementById('rem-nro').value        = oc.nro !== '\u2014' ? oc.nro : '';
   document.getElementById('rem-proveedor').value  = oc.proveedor !== '\u2014' ? oc.proveedor : '';
@@ -9011,6 +9314,8 @@ function saveSession() {
     mergedDatos.ocId    = remitoDatos.ocId || '';
     mergedDatos.nroProv = remitoDatos.nroProv || '';
     mergedDatos.enviadoPor = remitoDatos.enviadoPor || '';
+    // 28/12: lo que el palet ya tenía (sin esto, al recuperar la sesión volvía a sumar o revivía stock)
+    ['yaCargado', 'yaLotes', 'lineasRetiradas', 'sinHoja'].forEach(function(k) { if (remitoDatos[k]) mergedDatos[k] = remitoDatos[k]; });
     var esPalet = document.getElementById('rem-es-palet') ? document.getElementById('rem-es-palet').checked : false;
     var payload = {
       usuario: CURRENT_USER ? CURRENT_USER.name : '',
@@ -11324,7 +11629,7 @@ async function aceptarAlertaEscaneo() {
   showToast('Cargando O.C...');
   try { await syncOrdenes(); } catch(e) {}
   while (_busy_syncOrdenes) { await new Promise(function(r){ setTimeout(r, 300); }); }
-  _ejecutarEnvioEscaneo(ocId, fila, enviadoPor);
+  await _ejecutarEnvioEscaneo(ocId, fila, enviadoPor); // 28/12: espera la lectura del stock
   switchPanel('scanner');
 }
 
