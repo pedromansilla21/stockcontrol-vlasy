@@ -3046,6 +3046,7 @@ function renderTablaRemito() {
 
 
 function renderTablaControl() {
+  _edicionVigente(); // 29/12 G3: al terminar, devolver o cambiar de usuario, el pedido de Editar se cierra
   // Actualizar barra de info de OC
   var bar = document.getElementById('oc-info-bar');
   var nroEl = document.getElementById('oc-info-nro');
@@ -3200,7 +3201,7 @@ function renderTablaControl() {
         (_esOp ?
           '<div class="edit-estado-' + idx + '" style="display:none; margin-top:4px; font-size:11px; text-align:center;"></div>' +
           '<div class="edit-input-area-' + idx + '" style="display:none; margin-top:4px; align-items:center; gap:4px; justify-content:center;">' +
-            '<input type="number" min="0" step="1" class="edit-cant-' + idx + '" placeholder="Cant." style="width:80px; font-size:13px; padding:3px 6px; border:1px solid #5BBFD6; border-radius:4px; background:#0d1117; color:#e6edf3;">' +
+            '<input type="number" min="0" step="1" class="edit-cant-' + idx + '" oninput="if(_edicionManualPendiente)_edicionManualPendiente.valor=this.value" placeholder="Total" style="width:80px; font-size:13px; padding:3px 6px; border:1px solid #5BBFD6; border-radius:4px; background:#0d1117; color:#e6edf3;">' +
             '<button class="btn-edit-confirm btn btn-sm" style="background:#4CAF7D; color:#fff; font-size:11px; padding:3px 8px; border:none; border-radius:4px; cursor:pointer;">✓</button>' +
           '</div>'
         : '');
@@ -3222,6 +3223,7 @@ function renderTablaControl() {
     var rows = tb.querySelectorAll('tr');
     if (rows[pendientes.length]) tb.insertBefore(sep, rows[pendientes.length]);
   }
+  _pintarEdicion(); // 29/12 G3: cada escaneo redibuja la tabla y se perdía lo escrito en Editar
 }
 
 
@@ -3434,9 +3436,75 @@ function mostrarPanelConfirmacionRack(ocObj) {
 var _edicionManualPendiente = null; // { idx, cod, filaAlerta }
 var _edicionManualAprobada  = false;
 
+// 29/12 G3: el pedido vale solo para la tarea y el artículo en que se hizo
+function _edicionVigente() {
+  var p = _edicionManualPendiente;
+  if (!p) return null;
+  if (remito[p.idx] && remito[p.idx].cod === p.cod && (remitoDatos.ocId || '') === p.ocId) return p;
+  _edicionManualPendiente = null;
+  _edicionManualAprobada  = false;
+  return null;
+}
+function _pintarEdicion() {
+  var p = _edicionVigente();
+  if (!p) return;
+  if (_edicionManualAprobada) _actualizarEstadoEdicion(p.idx, 'approved', _textoTotalEdicion(p.idx));
+  else _actualizarEstadoEdicion(p.idx, 'waiting', '⏳ Esperando aprobación del supervisor...');
+  var inp = document.querySelector('.edit-cant-' + p.idx);
+  if (inp && p.valor) inp.value = p.valor;
+}
+// 29/12 G4: lo que ya tenía el palet de ese artículo (0 = primera carga, O.C. o reposición)
+function _yaHabiaEdicion(idx) {
+  var r = remito[idx];
+  return (r && remitoDatos.yaCargado && !remitoDatos.esReposicion && remitoDatos.yaCargado[String(r.cod || '').trim()]) || 0;
+}
+function _textoTotalEdicion(idx) {
+  var ya = _yaHabiaEdicion(idx);
+  return '✅ Aprobado — escribí el TOTAL' + (ya ? ' (ya había ' + ya + ' u.)' : '') + ':';
+}
+// 29/12: cartel con botones. botones = [{ t: texto, f: función, color }]
+function _cartelBotones(titulo, texto, botones) {
+  var m = _mtModal();
+  m.innerHTML = '<div style="background:var(--c-surface,#fff);color:var(--c-text,#111);border-radius:14px;padding:24px 20px;max-width:480px;width:100%;max-height:92vh;overflow-y:auto;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,0.4);">' +
+    '<div style="font-size:22px;font-weight:800;margin-bottom:10px;">' + escHtml(titulo) + '</div>' +
+    '<div style="font-size:17px;white-space:pre-line;">' + escHtml(texto) + '</div></div>';
+  botones.forEach(function(b) {
+    var el = document.createElement('button');
+    el.style.cssText = _mtBtnGrande + 'background:' + (b.color || '#e5e7eb') + ';color:' + (b.color ? '#fff' : '#111') + ';';
+    el.textContent = b.t;
+    el.onclick = function() { _mtCerrarModal(); if (b.f) b.f(); };
+    m.firstChild.appendChild(el);
+  });
+  m.style.display = 'flex';
+}
+// 29/12 G3: escribió una cantidad aprobada y no tocó ✓ → no se finaliza sin preguntar
+function _frenoEdicionSinTilde() {
+  var p = _edicionVigente();
+  if (!p || !_edicionManualAprobada) return false;
+  var v = String(p.valor || '').trim(), r = remito[p.idx], hay = r.unidadesControladas || 0;
+  if (v === '' || parseInt(v, 10) === hay) return false;
+  _cartelBotones('⛔ Falta tocar ✓', (r.desc || r.cod) + '\n\nEscribiste ' + v + ' u. pero no tocaste ✓.\nAhora hay ' + hay + ' u.', [
+    { t: 'Volver y tocar ✓', color: '#16a34a', f: function() {
+      if (document.getElementById('panel-completar-control').classList.contains('active')) volverDesdeCompletarControl();
+      else switchPanel('scanner');
+    } },
+    { t: 'No usar lo escrito: finalizar con ' + hay + ' u.', f: function() {
+      _edicionManualPendiente = null;
+      _edicionManualAprobada  = false;
+      renderTablaControl();
+      finalizarControl();
+    } }
+  ]);
+  return true;
+}
+
 function solicitarEdicionManual(idx) {
   if (!CURRENT_USER || !CURRENT_USER.filaAlerta) { showToast('⚠ Tu usuario no tiene fila de alerta asignada'); return; }
-  if (_edicionManualPendiente) { showToast('⚠ Ya hay una solicitud pendiente. Esperá la respuesta del supervisor.'); return; }
+  if (_edicionVigente()) { // 29/12 G3
+    _pintarEdicion();
+    showToast(_edicionManualAprobada ? '⚠ Ya está aprobado: escribí el total y tocá ✓' : '⚠ Ya hay una solicitud pendiente. Esperá la respuesta del supervisor.');
+    return;
+  }
   var r = remito[idx];
   if (!r) return;
   var ocId = remitoDatos ? (remitoDatos.id || '') : '';
@@ -3445,21 +3513,32 @@ function solicitarEdicionManual(idx) {
     method: 'POST', mode: 'no-cors',
     body: JSON.stringify({ accion: 'escribirRango', rango: 'ALERTAS!C' + fila, values: [['SOLICITUD_EDICION|' + ocId + '|' + r.cod + '|' + CURRENT_USER.name]] })
   });
-  _edicionManualPendiente = { idx: idx, cod: r.cod, filaAlerta: fila };
+  _edicionManualPendiente = { idx: idx, cod: r.cod, filaAlerta: fila, ocId: remitoDatos.ocId || '', valor: '' }; // 29/12 G3
   _edicionManualAprobada  = false;
   _actualizarEstadoEdicion(idx, 'waiting', '⏳ Esperando aprobación del supervisor...');
   showToast('✅ Solicitud enviada al supervisor');
 }
 
-function confirmarEdicionManual(idx) {
+function confirmarEdicionManual(idx, seguro) {
   var inputEl = document.querySelector('.edit-cant-' + idx);
   if (!inputEl) return;
   var val = parseInt(inputEl.value, 10);
-  if (isNaN(val) || val < 0) { showToast('⚠ Ingresá una cantidad válida'); return; }
+  if (isNaN(val) || val < 0 || !/^\d{1,5}$/.test(inputEl.value.trim())) { showToast('⚠ Ingresá una cantidad válida'); return; } // 29/12 G4: un código de barras no es una cantidad
   var r = remito[idx];
   if (!r) return;
+  // 29/12 G4: escribían lo que agregaban y no el total (había 60, ponían 20 y se perdían 40)
+  var _yaEd = _yaHabiaEdicion(idx);
+  var _totEd = remito.reduce(function(s, x, i) { return s + (x.cod === r.cod ? (i === idx ? val : (x.unidadesControladas || 0)) : 0); }, 0);
+  if (!seguro && _totEd < _yaEd) {
+    _cartelBotones('⚠ ¿Es el TOTAL?', (r.desc || r.cod) + '\n\nYa había ' + _yaEd + ' u. y van a quedar ' + _totEd + ' u.\nTenés que escribir el total: lo que ya había más lo que agregaste.', [
+      { t: 'Corregir', color: '#16a34a' },
+      { t: 'Está bien: hay ' + _totEd + ' u. en total', f: function() { confirmarEdicionManual(idx, true); } }
+    ]);
+    return;
+  }
   var _antesEd = r.unidadesControladas || 0;
   r.unidadesControladas = val;
+  _igualarCajas(r); // 29/12 A1: el próximo escaneo sumaba sobre las cajas viejas y borraba lo editado
   // Dejar la diferencia en el registro para que ESCANEOS dé lo real
   // (antes quedaba solo lo escaneado: P52 755 = 1 en vez de 540)
   if (val !== _antesEd) {
@@ -3509,17 +3588,18 @@ function _actualizarEstadoEdicion(idx, estado, texto) {
 }
 
 function _checkRespuestaEdicion(rows) {
-  if (!_edicionManualPendiente) return;
+  if (!_edicionVigente()) return; // 29/12 G3
   if (!rows || rows.length === 0) return;
   var fila = rows[0];
   var valorC = (fila && fila.length > 2) ? String(fila[2] || '').trim() : '';
   if (!valorC || valorC === 'VACIO' || valorC === '') return;
   var partes = valorC.split('|');
   var tipo = partes[0] || '';
+  if (partes[2] && partes[2] !== String(_edicionManualPendiente.cod)) return; // 29/12 G3: respuesta de otro artículo
   var idx  = _edicionManualPendiente.idx;
   if (tipo === 'APROBADO' && !_edicionManualAprobada) {
     _edicionManualAprobada = true;
-    _actualizarEstadoEdicion(idx, 'approved', '✅ Aprobado — ingresá la cantidad:');
+    _actualizarEstadoEdicion(idx, 'approved', _textoTotalEdicion(idx)); // 29/12 G4
     showToast('✅ Solicitud aprobada por el supervisor');
     fetch(GAS_URL, { method: 'POST', mode: 'no-cors', body: JSON.stringify({ accion: 'limpiarRango', rango: 'ALERTAS!C' + _edicionManualPendiente.filaAlerta }) });
   } else if (tipo === 'RECHAZADO') {
@@ -4171,6 +4251,7 @@ function _ajustarRegistroReposicion() {
 
 async function finalizarControl() {
   if (window._busy_finalizarControl) return;
+  if (_frenoEdicionSinTilde()) return; // 29/12 G3
   window._busy_finalizarControl = true;
    clearTimeout(window._finTimer); window._finTimer = setTimeout(function(){
     if (window._busy_finalizarControl) {
@@ -4291,7 +4372,9 @@ async function finalizarControl() {
       alert('⛔ CAMBIÓ EL STOCK DEL PALET\n\nMientras escaneabas se movió stock de ' + _noAj.join(', ') + ' y no coincide con los lotes de la pantalla.\n\nNo se guardó nada. Devolvé la tarea y empezala de nuevo.');
       return;
     }
-    window._agregarFin = { id: remitoDatos.ocId, base: {} };
+    // 29/12 R2: id único de esta carga (el mismo si se vuelve a tocar Finalizar en la misma pantalla)
+    if (!remitoDatos.cargaId) remitoDatos.cargaId = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    window._agregarFin = { id: remitoDatos.ocId, base: {}, carga: remitoDatos.cargaId };
     // Artículo que estaba en 0 y le cargaron stock mientras se escaneaba otro: se guarda lo que dice la hoja (antes lo pisaba con 0)
     var _yaPuesto = {};
     remitoDatos.lineasRetiradas = (remitoDatos.lineasRetiradas || []).map(function(l) {
@@ -4649,6 +4732,38 @@ document.addEventListener('DOMContentLoaded', function() {
     if (e.key === 'Enter') processScan();
   });
 
+  // 29/12 G2: después de Editar, Bajas o un cartel el foco queda en un botón o en la página y el lector no sumaba.
+  // Se toma solo lo que cae ahí: nunca lo que se escribe en un casillero (lote, fecha, cantidad).
+  var _lecT = 0, _lecB = 0, _lecV = '';
+  document.addEventListener('keydown', function(e) {
+    var k = e.key || '', letra = k.length === 1 && k !== ' ';
+    if ((!letra && k !== 'Enter') || e.ctrlKey || e.altKey || e.metaKey || !remito.length || !inp.offsetParent) return;
+    var a = document.activeElement;
+    if (a && a !== document.body && a !== document.documentElement && a.tagName !== 'BUTTON' && a.tagName !== 'A') return;
+    var seguido = Date.now() - _lecT < 500; // el lector manda todo junto
+    if (letra) {
+      e.preventDefault();
+      if (!seguido && !inp._forzando) inp.value = '';
+      inp.value += k;
+      _lecT = Date.now();
+      // Tecla suelta (no vino el Enter): se borra, si no arruinaba el escaneo siguiente
+      _lecV = inp.value; clearTimeout(_lecB);
+      _lecB = setTimeout(function() { if (inp.value === _lecV) inp.value = ''; }, 600);
+      return;
+    }
+    if (!inp.value || (!seguido && !inp._forzando)) return; // Enter tocado a mano sobre un botón: como siempre
+    e.preventDefault(); e.stopPropagation(); // que el Enter del lector no apriete el botón
+    _lecT = 0; clearTimeout(_lecB);
+    if (_hayCartelAbierto()) {
+      inp.value = '';
+      showAlert(document.getElementById('alert-scan'), 'err', '⛔ Había un cartel abierto: ese escaneo NO se contó. Escanealo de nuevo.');
+      flashBar('err');
+      return;
+    }
+    processScan();
+    inp.focus();
+  }, true);
+
   // ── Evitar que aparezca el teclado virtual / barra de autocompletado en
   // el campo del escáner, incluso después de desconectar y reconectar el
   // lector físico (Android a veces "olvida" el inputmode="none" en ese
@@ -4728,6 +4843,13 @@ document.addEventListener('DOMContentLoaded', function() {
     }
   }, 100);
 });
+
+// 29/12 G2: ¿hay algo tapando la pantalla de escaneo?
+function _hayCartelAbierto() {
+  var m = document.getElementById('mt-modal');
+  return !!(m && m.style.display !== 'none') ||
+    !!document.querySelector('.modal-overlay.open, #picking-beta-overlay, #modal-envio-escaneo, [id^="modal-oc-alerta-"]');
+}
 
 function processScan() {
   var raw = document.getElementById('scan-input').value.trim();
@@ -4864,6 +4986,7 @@ function processScan() {
   }
 
   var esEAN = art.cbSuelto && raw === art.cbSuelto;
+  _igualarCajas(linea); // 29/12 A1: tareas guardadas con las cajas viejas (antes de este arreglo)
 
   if (esEAN) {
     // EAN: acumular unidades sueltas
@@ -5385,7 +5508,7 @@ function borrarEscaneo(idx, codArt) {
   var linea = remito.find(function(r){ return r.cod === codArt; });
   if (linea && linea.cajasEscaneadas > 0) {
     linea.cajasEscaneadas -= 1;
-    linea.unidadesControladas = linea.cajasEscaneadas * linea.cantCaja;
+    linea.unidadesControladas = linea.cajasEscaneadas * linea.cantCaja + (linea.unidadesSueltas || 0); // 29/12 A1: sin perder las sueltas
   }
   renderRegistro();
   renderTablaRemito();
@@ -6170,16 +6293,17 @@ async function _guardarEnHistorialPalets(oc, escaneadoPor) {
     filas.forEach(function(f){ f.ocId = oc.id || ''; }); // 24/11: col T ID PALET
     // 24/12 AGREGAR: cuánto había de ese artículo antes de sumar (el GAS lo compara con la hoja)
     if (window._agregarFin && window._agregarFin.id === oc.id) {
-      var _agB = window._agregarFin.base;
-      filas.forEach(function(f){ var c = String(f.cod).trim(); if (typeof _agB[c] === 'number') f.agregarBase = _agB[c]; });
+      var _agB = window._agregarFin.base, _agC = window._agregarFin.carga;
+      filas.forEach(function(f){ var c = String(f.cod).trim(); if (typeof _agB[c] === 'number') { f.agregarBase = _agB[c]; f.cargaId = _agC; } });
       window._agregarFin = null;
     }
     // Pendiente persistido ANTES de enviar: solo se borra cuando la lectura
     // confirma que el palet quedó en el historial (el no-cors no avisa errores)
+    if (filas.length > 0) { window._ultCarga = window._ultCarga || {}; window._ultCarga[oc.id] = filas; } // 29/12 R2: la verificación de una carga anterior no puede pisar esta
     if (filas.length > 0) _savePendingPalet(oc.id, palet, filas);
     var _envioHist = _enviarHistPalet(filas); // 28/12: se lee la respuesta para saber si entró
     if (filas.length > 0) _verificarHistorialPalet(filas, 0, _envioHist).then(function(ok){
-      if (ok) _clearPendingPalet(oc.id);
+      if (ok) _clearPendingPalet(oc.id, _cargaDe(filas));
     }).catch(function(){});
   } catch(e) { console.error('Error en _guardarEnHistorialPalets:', e); }
 }
@@ -6189,16 +6313,29 @@ var PENDING_PALET_KEY = 'sc_pending_palet';
 function _leerPendingPalet() {
   try { return JSON.parse(localStorage.getItem(PENDING_PALET_KEY) || '[]'); } catch(e) { return []; }
 }
+// 29/12 R2: id de la carga ('' = primera carga o pendiente de antes) y lo que sumó cada artículo { cod: { n, base } }
+function _cargaDe(filas) { var f = (filas || []).find(function(x) { return x.cargaId; }); return f ? f.cargaId : ''; }
+function _agregadoDe(filas) {
+  var m = {};
+  (filas || []).forEach(function(f) {
+    if (typeof f.agregarBase !== 'number') return;
+    var c = String(f.cod).trim(); m[c] = m[c] || { n: -f.agregarBase, base: f.agregarBase }; m[c].n += parseInt(f.cant, 10) || 0;
+  });
+  Object.keys(m).forEach(function(c) { if (m[c].n <= 0) delete m[c]; });
+  return m;
+}
 function _savePendingPalet(ocId, palet, filas) {
   try {
-    var lista = _leerPendingPalet().filter(function(p){ return p.ocId !== ocId; });
+    // 29/12 R2: lo agregado antes y todavía sin confirmar no se pisa: cada agregado es otro pendiente
+    var _idC = _cargaDe(filas);
+    var lista = _leerPendingPalet().filter(function(p){ return p.ocId !== ocId || (_cargaDe(p.filas) !== _idC && Object.keys(_agregadoDe(p.filas)).length > 0); });
     lista.push({ ocId: ocId, palet: palet, filas: filas, intentos: 0, timestamp: new Date().toISOString() });
     localStorage.setItem(PENDING_PALET_KEY, JSON.stringify(lista));
   } catch(e) { console.error('No se pudo guardar el pendiente del palet', palet, e); }
 }
-function _clearPendingPalet(ocId) {
+function _clearPendingPalet(ocId, carga) {
   try {
-    localStorage.setItem(PENDING_PALET_KEY, JSON.stringify(_leerPendingPalet().filter(function(p){ return p.ocId !== ocId; })));
+    localStorage.setItem(PENDING_PALET_KEY, JSON.stringify(_leerPendingPalet().filter(function(p){ return p.ocId !== ocId || _cargaDe(p.filas) !== (carga || ''); })));
   } catch(e) {}
 }
 // Al entrar: verifica cada pendiente leyendo el historial y reenvía solo si falta
@@ -6212,9 +6349,9 @@ async function _checkAndRetryPendingPalets() {
     var p = lista[i];
     var ok = false;
     try { ok = await _verificarHistorialPalet(p.filas, 2, Promise.resolve('duda')); } catch(e) {}
-    if (ok) { _clearPendingPalet(p.ocId); continue; }
+    if (ok) { _clearPendingPalet(p.ocId, _cargaDe(p.filas)); continue; }
     var actual = _leerPendingPalet();
-    var item = actual.find(function(x){ return x.ocId === p.ocId; });
+    var item = actual.find(function(x){ return x.ocId === p.ocId && _cargaDe(x.filas) === _cargaDe(p.filas); });
     if (!item) continue;
     item.intentos = (item.intentos || 0) + 1;
     if (item.intentos < 3) {
@@ -6223,7 +6360,7 @@ async function _checkAndRetryPendingPalets() {
     }
     try {
       await sheetsAppend('LOG DESCUENTOS!A:K', [[new Date().toLocaleString('es-AR'), String(p.ocId), '', String(p.palet), '', '', '', '', 'NO CONFIRMADO', 'Carga de palet sin confirmar en HISTORIAL DE PALETS: revisar a mano' + (window._verifHistFaltantes ? ' — no coincide: ' + window._verifHistFaltantes.join('; ') : ' — no se pudo leer HISTORIAL'), (CURRENT_USER && CURRENT_USER.name) || '']]);
-      _clearPendingPalet(p.ocId);
+      _clearPendingPalet(p.ocId, _cargaDe(p.filas));
     } catch(e) { continue; }
     alert('El palet ' + p.palet + ' no se pudo confirmar en HISTORIAL DE PALETS.\n\nAvisá a un supervisor para revisarlo a mano.');
   }
@@ -7499,19 +7636,40 @@ function _normFechaHist(v) {
   return s;
 }
 // 28/12: manda las filas y dice si entraron: 'ok' | 'rechazo' (GAS ocupado: seguro que no entró) | 'duda' (se cortó o dio otro error: no se sabe)
+// 29/12 (R1, R2): 'cerrado' = el GAS ya lo resolvió (no hay que verificar) | 'REVISAR: ...' = no se pudo saber, hay que contar.
+// Lo agregado que se reintenta va con otra acción: un GAS viejo no la conoce, contesta 'ok' y no toca el stock.
 function _enviarHistPalet(filas) {
-  return fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ accion: 'guardarHistorialPalets', filas: filas }) })
+  var _reint = filas.some(function(f) { return typeof f.reBase === 'number'; });
+  return fetch(GAS_URL, { method: 'POST', body: JSON.stringify({ accion: _reint ? 'reintentarAgregado' : 'guardarHistorialPalets', filas: filas }) })
     .then(function(r) { return r.json(); })
-    .then(function(d) { return d && d.ok ? 'ok' : (d && /lock ocupado/.test(String(d.error || d.msg || d.message || JSON.stringify(d))) ? 'rechazo' : 'duda'); })
+    .then(function(d) {
+      var m = d && d.ok ? String(d.data || '') : '';
+      if (m.indexOf('REVISAR') === 0) return m;
+      if (/^(palet renombrado|ya estaba cargado)/.test(m)) return 'cerrado';
+      if (_reint && m === 'ok') return 'duda';
+      if (_reint && m === 'Historial de palets guardado') return 'cerrado'; // sumó a lo que había: el total no tiene por qué ser el de la tablet
+      return d && d.ok ? 'ok' : (d && /lock ocupado/.test(String(d.error || d.msg || d.message || JSON.stringify(d))) ? 'rechazo' : 'duda'); })
     .catch(function() { return 'duda'; });
 }
 // envio (28/12) = resultado de _enviarHistPalet. Si no entró, "menos en la hoja" NO es una reposición: es lo agregado que falta.
-async function _verificarHistorialPalet(filasEnviadas, intento, envio) {
+async function _verificarHistorialPalet(filasEnviadas, intento, envio, _quedan) {
   intento = intento || 0;
   if (!filasEnviadas || filasEnviadas.length === 0) return true;
   var esperas = [8000, 12000, 15000, 20000];
   await new Promise(function(r){ setTimeout(r, esperas[Math.min(intento, esperas.length - 1)]); });
   var _entro = envio ? await envio : 'ok';
+  // 29/12: _quedan = artículos que NO se reenviaron en la vuelta anterior (en la hoja hay otro dato): siguen sin confirmar
+  var _cierre = function() {
+    if (!_quedan || !_quedan.length) return true;
+    window._verifHistFaltantes = _quedan;
+    showToast('⚠ El palet ' + filasEnviadas[0].palet + ' no se grabó completo en el historial. Avisá a un supervisor.');
+    return false;
+  };
+  if (_entro === 'cerrado') return _cierre(); // 29/12 R1, R2
+  if (_entro.indexOf('REVISAR') === 0) {
+    alert('⚠ CONTÁ EL PALET ' + filasEnviadas[0].palet + '\n\nNo se pudo confirmar lo que se agregó de: ' + _entro.slice(8).trim() + '.\n\nAvisá a un supervisor: hay que contar esos artículos.');
+    return _cierre();
+  }
   var data = null;
   try { data = await sheetsRead("'HISTORIAL DE PALETS'!A:R"); } catch (e) { data = null; }
   var faltantes = {};
@@ -7522,12 +7680,39 @@ async function _verificarHistorialPalet(filasEnviadas, intento, envio) {
     var _hayEnHoja = function(c) { return filasSheet.reduce(function(s, r) { return s + (String(r[0] || '').trim() === c ? (parseInt(r[4], 10) || 0) : 0); }, 0); };
     // Con el envío en duda, sigue faltando solo si la hoja quedó igual que antes de agregar
     var _noEntro = function(f) { return _entro === 'rechazo' || (_entro === 'duda' && typeof f.agregarBase === 'number' && _hayEnHoja(String(f.cod).trim()) === f.agregarBase); };
+    // 29/12 R2: se AGREGÓ stock y no se sabe si entró. "Menos en la hoja" puede ser una reposición con lo agregado
+    // todavía afuera: lo decide el GAS mirando el LOG (antes se daba por bueno y lo agregado se perdía).
+    // Con cargaId se pregunta aunque el total coincida: puede ser lo que agregó otro.
+    // Y lo que se movió DESPUÉS de esta carga (otro agregado, de esta tablet o de otra) no se pisa reenviando el total viejo.
+    // _seguro = el GAS contestó que entró (las ediciones del supervisor no leen la respuesta: siguen como siempre).
+    var _agDuda = {}, _sumo = {}, _listo = {}, _otroDato = {}, _visto = {}, _seguro = !!envio && _entro === 'ok';
+    var _ult = (window._ultCarga || {})[filasEnviadas[0].ocId];
+    if (!_ult || JSON.stringify(_ult) === JSON.stringify(filasEnviadas)) _ult = []; // carga posterior de esta tablet en el mismo palet
+    filasEnviadas.forEach(function(f) {
+      var c = String(f.cod).trim(), b = f.agregarBase;
+      if (_visto[c]) return;
+      _visto[c] = true;
+      var suma = filasEnviadas.reduce(function(s, x) { return s + (String(x.cod).trim() === c ? (parseInt(x.cant, 10) || 0) : 0); }, 0), hay = _hayEnHoja(c);
+      if (typeof b === 'number' && suma > b) {
+        _sumo[c] = !!f.cargaId;
+        _agDuda[c] = _entro !== 'ok' && (!!f.cargaId || hay !== suma);
+        _listo[c] = _seguro && hay > suma;
+        return;
+      }
+      var otra = _ult.some(function(x) { return String(x.cod).trim() === c && (!envio || (parseInt(x.cant, 10) || 0) > 0); });
+      // Falta la fila de un lote = escritura cortada: eso sí se repone
+      var entera = filasEnviadas.every(function(x) { return String(x.cod).trim() !== c || !((parseInt(x.cant, 10) || 0) > 0) || filasSheet.some(function(r) { return String(r[0] || '').trim() === c && _normLoteHist(r[7]) === _normLoteHist(x.lote); }); });
+      _listo[c] = otra || (_seguro && (hay > suma || !!f.cargaId)) || (!!f.cargaId && suma === b && hay !== b && entera);
+      _otroDato[c] = !_listo[c] && !!f.cargaId && _entro !== 'ok' && hay > b;
+    });
     var usadas = {};
     filasEnviadas.forEach(function(f) {
       // COMPLETAR PALET es un artículo inventado: no se verifica (su fecha mal cargada, ej. "1-01", nunca coincide y daba NO CONFIRMADO falso)
       if (String(f.cod || '').trim().toUpperCase() === 'COMPLETAR') return;
       // Línea en 0: no mueve stock (16/11, caso IDI-C14 4251-02: daba NO CONFIRMADO falso)
       if ((parseInt(f.cant, 10) || 0) === 0) return;
+      if (_listo[String(f.cod).trim()]) return; // 29/12 R2
+      if (_agDuda[String(f.cod).trim()]) { faltantes[String(f.cod).trim()] = 'cant ' + f.cant + ', lote ' + (f.lote || '—'); hayFaltantes = true; return; } // 29/12 R2
       var idx = -1, idxBaja = -1;
       for (var i = 0; i < filasSheet.length; i++) {
         if (usadas[i]) continue;
@@ -7560,9 +7745,12 @@ async function _verificarHistorialPalet(filasEnviadas, intento, envio) {
   if (data && intento >= 2 && _entro !== 'rechazo') {
     filasSheet.forEach(function(r){
       var c = String(r[0] || '').trim();
-      if (faltantes[c] && !noReenviar[c] && (parseInt(r[4], 10) || 0) > 0) { noReenviar[c] = true; faltantes[c] += ', en la hoja hay otro dato: NO se reenvió'; }
+      if (faltantes[c] && !_agDuda[c] && !noReenviar[c] && (parseInt(r[4], 10) || 0) > 0) { /* 29/12 R2: lo agregado sí se reenvía, el GAS controla */ noReenviar[c] = true; faltantes[c] += ', en la hoja hay otro dato: NO se reenvió'; }
     });
   }
+  if (data) Object.keys(_otroDato).forEach(function(c) { // 29/12 R2
+    if (_otroDato[c] && faltantes[c] && !noReenviar[c]) { noReenviar[c] = true; faltantes[c] += ', en la hoja hay otro dato: NO se reenvió'; }
+  });
   // Detalle para el LOG: qué artículos no coincidieron (null = no se pudo leer HISTORIAL)
   window._verifHistFaltantes = data ? Object.keys(faltantes).map(function(k){ return k + ' (' + faltantes[k] + ')'; }) : null;
   var reenviar = data ? filasEnviadas.filter(function(f){ var c = String(f.cod).trim(); return faltantes[c] && !noReenviar[c]; }) : [];
@@ -7574,9 +7762,18 @@ async function _verificarHistorialPalet(filasEnviadas, intento, envio) {
     // Reenviar TODAS las filas de cada código con problema (el GAS borra y reescribe por palet + código)
     console.log('[verif historial] reenviando códigos', Object.keys(faltantes), 'intento', intento);
     // Si no se sabe si entró, va SIN agregarBase: así el GAS aplica el candado y no revive algo repuesto en el medio
-    envio = _enviarHistPalet(_entro === 'rechazo' ? reenviar : reenviar.map(function(f) { var x = Object.assign({}, f); delete x.agregarBase; return x; }));
+    // 29/12 R2: lo agregado va con lo que había (reBase) y hace cuánto se cargó (reHace, en ms: no depende del reloj de la tablet)
+    // y con el id de la carga (cargaId). Los pendientes de antes no lo tienen: 'v' + la hora en que se guardaron, siempre el mismo.
+    var _idC = _cargaDe(filasEnviadas), _pen = _leerPendingPalet().find(function(p) { return p.ocId === filasEnviadas[0].ocId && _cargaDe(p.filas) === _idC; });
+    var _hace = _pen ? Math.max(0, Date.now() - Date.parse(_pen.timestamp)) : 600000;
+    envio = _enviarHistPalet(reenviar.map(function(f) {
+      var x = Object.assign({}, f);
+      if (_agDuda[String(f.cod).trim()] || _sumo[String(f.cod).trim()]) { x.reBase = f.agregarBase; x.reHace = _hace; if (!x.cargaId) x.cargaId = _pen ? 'v' + Date.parse(_pen.timestamp).toString(36) : ''; }
+      if (_entro !== 'rechazo' || typeof x.reBase === 'number') delete x.agregarBase;
+      return x;
+    }));
   }
-  return _verificarHistorialPalet(filasEnviadas, intento + 1, envio);
+  return _verificarHistorialPalet(filasEnviadas, intento + 1, envio, Object.keys(noReenviar).map(function(k) { return k + ' (' + faltantes[k] + ')'; }));
 }
 async function _cargarStockFrescoPalet(ocId) {
   try {
@@ -8404,6 +8601,19 @@ async function _ejecutarEnvioEscaneo(ocId, filaAlerta, enviadoPor /* === MULTITA
   itemsFueraOC  = JSON.parse(JSON.stringify(oc.itemsFueraOC || []));
   var elAlertScan = document.getElementById('alert-scan');
   if (elAlertScan) { elAlertScan.innerHTML = ''; elAlertScan.className = 'alert'; }
+  // 29/12 R2: lo que esta tablet agregó antes y no llegó no se ve en pantalla: que no lo escaneen de nuevo (se sumaría dos veces)
+  if (_esPalEsc && _rowsEsc) {
+    var _sinLlegar = [];
+    _leerPendingPalet().forEach(function(p) {
+      if (p.ocId !== oc.id) return;
+      var ag = _agregadoDe(p.filas);
+      Object.keys(ag).forEach(function(c) {
+        var hay = _rowsEsc.reduce(function(s, r) { return s + (r && String(r[8] || '').trim() === String(oc.palet || '').trim() && String(r[0] || '').trim() === c ? (parseInt(r[4], 10) || 0) : 0); }, 0);
+        if (hay < ag[c].base + ag[c].n) _sinLlegar.push(c + ': ' + ag[c].n + ' u.');
+      });
+    });
+    if (_sinLlegar.length) alert('⚠ Lo que agregaste antes en este palet todavía no se confirmó:\n\n' + _sinLlegar.join('\n') + '\n\nLa tablet lo sigue mandando sola. NO lo escanees de nuevo.');
+  }
   // 28/12: los casilleros de Completar control de la tarea anterior no valen para esta (aunque sea el mismo palet)
   var _tcVieja = document.getElementById('tabla-completar-control');
   if (_tcVieja) delete _tcVieja.dataset.oc;
@@ -8707,6 +8917,7 @@ function abrirModalClasificar(ocId) {
         return c;
       });
       _clasFirmasOrig = _firmasPorCod(_clasLineas);
+      _clasUnidOrig = _clasUnidPorLote(_clasLineas); _clasAbierto = Date.now(); _repSoltar(); // 29/12 D2
       _clasCabeceraOrig = _cabeceraPaletHist(oc);
       _clasRenderLineas();
     }
@@ -8942,6 +9153,8 @@ async function _actualizarHistorialPaletsDesdeEdicion(oc) {
 }
 
 function cerrarModalClasificar() {
+  if (window._repLeyendo) alert('⚠ NO se guardó la edición\n\nCerraste antes de que termine de revisar las reposiciones. Abrí Editar de nuevo y guardá.'); // 29/12 D2
+  _repSoltar();
   document.getElementById('modal-clasificar').classList.remove('open');
   document.getElementById('clas-col-map').style.display = 'none';
   document.getElementById('clas-archivo-nombre').style.display = 'none';
@@ -9016,6 +9229,117 @@ function clasRenderPreview() {
   document.getElementById('clas-preview').innerHTML = html;
 }
 
+// ── 29/12 D2: bajar stock desde Editar con una reposición sin finalizar descontaba dos veces (60 → 40 a mano y la REP lo dejaba en 20).
+// También frena el cambio de nombre: la REP descuenta con el nombre viejo y no encuentra el palet.
+var _clasUnidOrig = null, _clasAbierto = 0;
+function _clasUnidPorLote(lineas) {
+  var m = {}, suma = function(l, lote, u) { var k = String(l.cod || '').trim() + '|' + _nlEsc(lote); m[k] = (m[k] || 0) + (parseInt(u, 10) || 0); };
+  (lineas || []).forEach(function(l) {
+    if (l.divisiones && l.divisiones.length) l.divisiones.forEach(function(d) { suma(l, d.lote, d.cantReal); });
+    else suma(l, l.lote, l.unidadesControladas);
+  });
+  return m;
+}
+function _repCreada(o) { return parseInt(String(o.id).split('_').pop(), 10) || 0; }
+// Al abrir o cerrar Editar: se olvida lo revisado y no vale una respuesta que llegue tarde
+function _repSoltar() { window._repRevisada = ''; window._repLeyendo = false; window._repTurno = (window._repTurno || 0) + 1; }
+// true = no seguir guardando. Solo si el stock baja o cambia el nombre, y en cada Guardar (la REP pudo pedirse o empezarse
+// mientras se editaba, también desde otra PC): lee ORDENES y, si hay una REP de esos lotes, LOG y ALERTAS.
+function _frenoRepAbierta(palet) {
+  var oc = loadOrdenes().find(function(o) { return o.id === clasOcIdEditar; });
+  if (!oc || !oc.esPalet || oc.esReposicion || oc.estadoManual !== 'finalizado' || !_clasUnidOrig) return false;
+  var ahora = _clasUnidPorLote(_clasLineas), renombra = String(oc.palet || '—').trim() !== (palet || '—');
+  var bajan = Object.keys(_clasUnidOrig).filter(function(k) { return (ahora[k] || 0) < _clasUnidOrig[k]; });
+  if (!bajan.length && !renombra) return false;
+  var clave = oc.id + '|' + palet + '|' + bajan.map(function(k) { return k + '=' + (ahora[k] || 0); }).join(';');
+  if (window._repRevisada === clave) { window._repRevisada = ''; return false; }
+  if (window._repLeyendo) return true;
+  _repSoltar();
+  window._repLeyendo = true;
+  var turno = window._repTurno, al = document.getElementById('alert-clasificar');
+  var vale = function() { return turno === window._repTurno && clasOcIdEditar === oc.id && document.getElementById('modal-clasificar').classList.contains('open'); };
+  var seguir = function() { _repSoltar(); window._repRevisada = clave; al.className = 'alert'; guardarClasificacion(); };
+  showAlert(al, 'info', 'Revisando si el palet tiene reposiciones sin terminar…');
+  var limite = new Promise(function(ok, no) { setTimeout(function() { no(new Error('tarda')); }, 20000); });
+  Promise.race([limite, sheetsRead('ORDENES!A2:D').then(function(rows) {
+    var elim = [], todas = {};
+    try { elim = JSON.parse(localStorage.getItem('oc_eliminadas') || '[]'); } catch (e) {}
+    rows.forEach(function(r) { if (r && r[3]) elim.push(String(r[3])); });
+    loadOrdenes().forEach(function(o) { todas[o.id] = o; });
+    rows.forEach(function(r) {
+      if (!r || !r[1] || String(r[1]).indexOf('REP_' + oc.id + '_') < 0) return;
+      var o = null; try { o = JSON.parse(r[1]); } catch (e) {}
+      if (o && o.id && (!todas[o.id] || (o.savedAt || '') >= (todas[o.id].savedAt || ''))) todas[o.id] = o;
+    });
+    var reps = Object.keys(todas).map(function(k) { return todas[k]; }).filter(function(o) {
+      if (!o.esReposicion || o.paletOriginalId !== oc.id || elim.indexOf(o.id) >= 0) return false;
+      // Terminada hace más de 3 días: no se mira (las de antes del LOG no tienen registro del descuento)
+      if (['pendiente', 'controlando'].indexOf(o.estadoManual || 'pendiente') < 0 && Date.now() - _repCreada(o) > 3 * 86400000) return false;
+      return renombra || (o.lineas || []).some(function(l) {
+        var c = String(l.cod || '').trim() + '|', lt = _nlEsc(l.loteEnviado || l.lote);
+        return bajan.some(function(k) { return (lt && lt !== '—') ? k === c + lt : k.indexOf(c) === 0; });
+      });
+    });
+    if (!reps.length) return null;
+    return Promise.all([sheetsRead("'LOG DESCUENTOS'!A:J"), sheetsRead('ALERTAS!A1:E10')]).then(function(res) { return { reps: reps, log: res[0] || [], filas: res[1] || [] }; });
+  })]).then(function(d) {
+    if (!vale()) return;
+    if (!d) { seguir(); return; }
+    var cerradas = {}, recien = false;
+    d.log.forEach(function(r) {
+      if (String(r[9]).indexOf('GAS ocupado') >= 0) return;
+      cerradas[String(r[1]).trim()] = true;
+      if (String(r[8]).indexOf('DESCONTADO') === 0 && Date.parse(r[0]) >= _clasAbierto - 600000 && _clasUnidOrig[String(r[2]).trim() + '|' + _nlEsc(r[4])] === (parseInt(r[6], 10) || 0) && d.reps.some(function(o) { return o.id === String(r[1]).trim(); })) recien = true;
+    });
+    var abiertas = d.reps.filter(function(o) { return !cerradas[o.id]; });
+    al.className = 'alert';
+    if (recien) {
+      _repSoltar();
+      _cartelBotones('⛔ Cambió el stock del palet', 'Se terminó una reposición del palet ' + (oc.palet || '') + ' mientras editabas.\nNo se guardó nada.\n\nAbrí Editar de nuevo y fijate cuánto hay.', [{ t: 'Entendido', color: '#2563eb', f: cerrarModalClasificar }]);
+      return;
+    }
+    if (!abiertas.length) { seguir(); return; }
+    _repSoltar();
+    _cartelRepAbierta(abiertas, d.filas, seguir);
+  }).catch(function() {
+    if (!vale()) return;
+    _repSoltar();
+    showAlert(al, 'err', 'No se pudo leer si hay una reposición sin terminar. NO se guardó nada: probá de nuevo.');
+  });
+  return true;
+}
+function _cartelRepAbierta(abiertas, filas, seguir) {
+  // Quién tiene cada una: { fila, escaneando }
+  var donde = function(rep) {
+    var d = { fila: 0, escaneando: false };
+    filas.forEach(function(r, i) {
+      var p = String((r && r[0]) || '').trim().split('|'), lst = [];
+      try { lst = JSON.parse((r && r[4]) || '[]') || []; } catch (e) {}
+      if (p[0] === 'EN_ESCANEO' && p[1] === rep.id) d = { fila: i + 1, escaneando: true };
+      else if (!d.fila && (p[0] === rep.id || lst.some(function(t) { return t && t.id === rep.id; }))) d.fila = i + 1;
+    });
+    return d;
+  };
+  var rep = abiertas.find(function(o) { return donde(o).fila; }) || abiertas[0], d = donde(rep);
+  var op = d.fila && (loadUsers() || []).find(function(u) { return Number(u.filaAlerta) === d.fila; });
+  var quien = d.fila ? ((op && op.name) || 'el operario ' + d.fila) : '';
+  var terminada = abiertas.find(function(o) { return ['pendiente', 'controlando'].indexOf(o.estadoManual || 'pendiente') < 0; });
+  // Sin operario y pedida hace más de 1 hora: no hay dónde sacarla, así que se deja elegir (recién pedida, la alerta puede estar llegando)
+  var sinNadie = !abiertas.some(function(o) { return donde(o).fila || Date.now() - _repCreada(o) < 3600000; }) && !terminada;
+  if (!quien && terminada) rep = terminada;
+  var f = new Date(_repCreada(rep)), dd = function(n) { return ('0' + n).slice(-2); };
+  var txt = 'Reposición del palet ' + rep.palet + ', pedida el ' + dd(f.getDate()) + '/' + dd(f.getMonth() + 1) + ' a las ' + dd(f.getHours()) + ':' + dd(f.getMinutes()) + (rep.creadaPor ? ' por ' + rep.creadaPor : '') + '\n' +
+    (rep.lineas || []).map(function(l) { return '• ' + l.cod + ' lote ' + (l.loteEnviado || l.lote || '—') + ': ' + (l.cantUnidades || 0) + ' u.'; }).join('\n') +
+    (abiertas.length > 1 ? '\n(hay ' + abiertas.length + ' sin terminar en este palet)' : '') +
+    '\n\nCuando se termine va a descontar esas unidades. Si las bajás ahora, se descuentan dos veces.\n\n';
+  if (quien) txt += (d.escaneando ? 'Figura en escaneo en la tablet de ' + quien : 'Está en la lista de ' + quien) + '.\nResolvela en Sistema → Tareas operarios. Después abrí Editar de nuevo.';
+  else if (rep === terminada) txt += 'Figura terminada en la tablet, pero el descuento no está registrado. Pedile a quien la hizo que entre de nuevo con su usuario. Después abrí Editar de nuevo.';
+  else if (sinNadie) txt += 'No está en la lista de ningún operario.\nPreguntá si alguien la tiene abierta, o si ya la hizo y su tablet quedó sin señal.\nSi no estás seguro, no guardes.';
+  else txt += 'Todavía no está en la lista de ningún operario.\nFijate en Sistema → Tareas operarios y después abrí Editar de nuevo.';
+  var botones = [{ t: 'Volver (no se guardó nada)', color: '#2563eb', f: cerrarModalClasificar }];
+  if (sinNadie) botones.push({ t: 'Nadie la tiene ni la hizo: guardar igual', f: seguir });
+  _cartelBotones('⛔ Hay una reposición sin terminar', txt, botones);
+}
 function guardarClasificacion() {
   var al = document.getElementById('alert-clasificar');
   var nroProv    = document.getElementById('clas-nro-prov').value.trim();
@@ -9031,6 +9355,8 @@ function guardarClasificacion() {
     showAlert(al, 'warn', 'Ingresá al menos el N° de O.C. o el proveedor.');
     return;
   }
+
+  if (clasOcIdEditar && _frenoRepAbierta(palet)) return; // 29/12 D2
 
   // Palet finalizado con nombre nuevo: antes se bloqueaba (el stock quedaba duplicado).
   // 17/11: primero el GAS renombra el palet en HISTORIAL y ORDENES (renombrarPalet) y después se guarda la edición.
@@ -9243,6 +9569,7 @@ function guardarClasificacion() {
     }
     if (_filasPaletEdit.length > 0) {
       _filasPaletEdit.forEach(function(f){ f.ocId = ocObj.id || ''; }); // 24/11: col T ID PALET
+  window._ultCarga = window._ultCarga || {}; window._ultCarga[ocObj.id] = _filasPaletEdit; // 29/12: verificar contra la ultima edicion
       fetch(GAS_URL, {
         method: 'POST',
         mode: 'no-cors',
@@ -9315,7 +9642,7 @@ function saveSession() {
     mergedDatos.nroProv = remitoDatos.nroProv || '';
     mergedDatos.enviadoPor = remitoDatos.enviadoPor || '';
     // 28/12: lo que el palet ya tenía (sin esto, al recuperar la sesión volvía a sumar o revivía stock)
-    ['yaCargado', 'yaLotes', 'lineasRetiradas', 'sinHoja'].forEach(function(k) { if (remitoDatos[k]) mergedDatos[k] = remitoDatos[k]; });
+    ['yaCargado', 'yaLotes', 'lineasRetiradas', 'sinHoja', 'cargaId'].forEach(function(k) { if (remitoDatos[k]) mergedDatos[k] = remitoDatos[k]; });
     var esPalet = document.getElementById('rem-es-palet') ? document.getElementById('rem-es-palet').checked : false;
     var payload = {
       usuario: CURRENT_USER ? CURRENT_USER.name : '',
